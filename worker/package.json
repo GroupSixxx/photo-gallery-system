@@ -1,0 +1,22 @@
+{
+  "name": "photo-gallery-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Background image processing worker for the P11 Photo Gallery System",
+  "main": "dist/worker.js",
+  "scripts": {
+    "dev": "tsx watch src/worker.ts",
+    "build": "tsc",
+    "start": "node dist/worker.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
