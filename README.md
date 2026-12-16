@@ -2,7 +2,7 @@
 
 A full-stack photo gallery web application built as a group project, organized into three independent TypeScript applications: a React + Vite frontend, an Express REST API backend, and a dedicated background image processing worker.
 
-> **Current Stage:** Phase 4.1 — Project Structure Setup (environment preparation, application scaffolding, folder organization, and baseline verification).
+> **Current Stage:** Phase 4.2 — Database and Backend Foundation (Supabase PostgreSQL 8-table schema, triggers, Row Level Security policies, Express architecture, middleware, centralized error handling, and live health checks).
 
 ---
 
@@ -56,12 +56,26 @@ photo-gallery-system/
 ├── backend/
 │   ├── src/
 │   │   ├── config/
+│   │   │   ├── env.ts
+│   │   │   ├── database.ts
+│   │   │   └── supabase.ts
 │   │   ├── controllers/
+│   │   │   └── health.controller.ts
 │   │   ├── middleware/
+│   │   │   ├── error.middleware.ts
+│   │   │   ├── not-found.middleware.ts
+│   │   │   └── request-logger.middleware.ts
 │   │   ├── routes/
+│   │   │   ├── index.ts
+│   │   │   └── health.routes.ts
 │   │   ├── services/
+│   │   │   └── health.service.ts
+│   │   ├── scripts/
+│   │   │   └── migrate.ts
 │   │   ├── modules/
 │   │   ├── utils/
+│   │   │   └── ApiError.ts
+│   │   ├── app.ts
 │   │   └── server.ts
 │   └── package.json
 │
@@ -74,6 +88,11 @@ photo-gallery-system/
 │   └── package.json
 │
 ├── docs/
+├── supabase/
+│   └── migrations/
+│       ├── 0001_create_core_tables.sql
+│       ├── 0002_create_indexes_and_triggers.sql
+│       └── 0003_enable_rls_and_policies.sql
 ├── docker-compose.yml
 ├── .gitignore
 ├── .env.example
@@ -131,10 +150,11 @@ npm run dev
 cd backend
 npm run dev
 ```
-Verify the backend health-check endpoint:
+Verify the backend health-check endpoint (includes live PostgreSQL check):
 ```bash
-curl http://localhost:4000/api/health
+curl http://localhost:4000/api/v1/health
 ```
+*(Backwards-compatible alias `GET /api/health` is also available.)*
 
 ### Worker
 ```bash
@@ -163,6 +183,48 @@ docker compose up -d redis
 
 # Start all local development services
 docker compose up
+```
+
+---
+
+## Supabase & Backend Foundation Setup
+
+### 1. Supabase Project & Credentials
+1. Create or open your project in the [Supabase Dashboard](https://supabase.com/dashboard).
+2. In **Project Settings → API Keys**, copy:
+   - `SUPABASE_URL` (Project URL)
+   - `SUPABASE_ANON_KEY` (publishable/anon key)
+   - `SUPABASE_SERVICE_ROLE_KEY` (secret key — **backend only**, never expose to `frontend/`)
+3. In **Connect → Connection String**, copy:
+   - `DATABASE_URL`: Supabase **Session Pooler** or **Transaction Pooler** URI (IPv4-compatible) for runtime queries.
+   - `DIRECT_URL`: Direct PostgreSQL URI (or IPv4 Session Pooler URI on port `5432` if your local network is IPv4-only) for database migrations.
+
+### 2. Required Backend Environment Variables
+Copy `.env.example` to `.env` and populate the values:
+- `NODE_ENV` (`development`, `test`, or `production`)
+- `BACKEND_PORT` (or `PORT`, defaults to `4000`)
+- `CORS_ORIGIN` (comma-separated allowed frontend origins, e.g. `http://localhost:5173`; wildcard `*` is rejected in production)
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+- `DATABASE_URL`, and optionally `DIRECT_URL`
+
+### 3. Available API Endpoints
+- `GET /api/v1/health` — Returns `200` (`status: "healthy"`, `services.database: "connected"`) when PostgreSQL responds to `SELECT 1`, or `503` (`status: "degraded"`, `services.database: "unavailable"`) when the database cannot be reached.
+- `GET /api/health` — Alias of the health endpoint for backwards compatibility.
+
+### 4. Testing Database Connectivity
+- **Via PostgreSQL CLI:** `psql "$DATABASE_URL" -c "SELECT current_database(), current_user, version();"`
+- **Via Backend API:** Start `cd backend && npm run dev` and run `curl -i http://localhost:4000/api/v1/health`.
+
+### 5. Database Schema, Migrations & RLS Security
+SQL migrations live in [`supabase/migrations/`](supabase/migrations/) and are tracked in `supabase_migrations.schema_migrations`:
+- `0001_create_core_tables.sql` — Creates the 8 approved tables (`profiles`, `albums`, `photos`, `comments`, `album_shares`, `notifications`, `activity_logs`, `album_members`), primary/foreign keys, unique constraints, and check constraints.
+- `0002_create_indexes_and_triggers.sql` — Creates non-redundant FK/query indexes, `updated_at` triggers, the `auth.users` profile-creation trigger (`handle_new_user`), and referential integrity triggers (cover photo same-album check, owner not duplicated in `album_members`, non-owner invitation update guard).
+- `0003_enable_rls_and_policies.sql` — Enables RLS on all 8 tables, creates `SECURITY DEFINER` (`STABLE`, `SET search_path = ''`) helpers including `can_access_album` and `can_contribute_to_album`, and applies role-based access policies for guests, registered users, album owners, viewers, contributors, and admins.
+
+Apply pending migrations using:
+```bash
+cd backend
+npm run migrate
 ```
 
 ---
