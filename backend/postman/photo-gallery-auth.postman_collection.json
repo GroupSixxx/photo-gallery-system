@@ -1,0 +1,258 @@
+{
+  "info": {
+    "name": "P11 Photo Gallery - Auth & Profiles API",
+    "description": "Postman collection to test Phase 4.2 health check and Phase 4.3 backend signup, signin, profile management, and role-based authorization endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:4000", "type": "string" },
+    { "key": "test_email", "value": "testuser1@example.com", "type": "string" },
+    { "key": "test_password", "value": "StrongPass123!", "type": "string" },
+    { "key": "test_full_name", "value": "Test User", "type": "string" },
+    { "key": "access_token", "value": "", "type": "string" },
+    { "key": "admin_access_token", "value": "", "type": "string" },
+    { "key": "user_id", "value": "", "type": "string" },
+    { "key": "other_user_id", "value": "00000000-0000-4000-8000-000000000000", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. Health Check",
+      "item": [
+        {
+          "name": "GET /api/v1/health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/health",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Auth Endpoints (Sign Up & Sign In)",
+      "item": [
+        {
+          "name": "POST /api/v1/auth/signup (Save access_token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.session && json.data.session.access_token) {",
+                  "  pm.collectionVariables.set('access_token', json.data.session.access_token);",
+                  "}",
+                  "if (json.data && json.data.user && json.data.user.id) {",
+                  "  pm.collectionVariables.set('user_id', json.data.user.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"password\": \"{{test_password}}\",\n  \"full_name\": \"{{test_full_name}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/signup",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "signup"]
+            }
+          }
+        },
+        {
+          "name": "POST /api/v1/auth/signin (Save access_token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Signed in successfully', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.session && json.data.session.access_token) {",
+                  "  pm.collectionVariables.set('access_token', json.data.session.access_token);",
+                  "}",
+                  "if (json.data && json.data.user && json.data.user.id) {",
+                  "  pm.collectionVariables.set('user_id', json.data.user.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"password\": \"{{test_password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/signin",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "signin"]
+            }
+          }
+        },
+        {
+          "name": "GET /api/v1/auth/me (Valid Token -> 200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/me",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "me"]
+            }
+          }
+        },
+        {
+          "name": "GET /api/v1/auth/me (No Token -> 401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/me",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "me"]
+            }
+          }
+        },
+        {
+          "name": "GET /api/v1/auth/me (Invalid Token -> 401)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer invalid.jwt.token" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/me",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "me"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Profile Endpoints",
+      "item": [
+        {
+          "name": "GET /api/v1/profiles/me (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/profiles/me",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "profiles", "me"]
+            }
+          }
+        },
+        {
+          "name": "PATCH /api/v1/profiles/me (Update Profile -> 200)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"full_name\": \"Updated Test User\",\n  \"avatar_url\": \"https://example.com/avatar.png\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/profiles/me",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "profiles", "me"]
+            }
+          }
+        },
+        {
+          "name": "PATCH /api/v1/profiles/me (Role Escalation -> 403)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"admin\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/profiles/me",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "profiles", "me"]
+            }
+          }
+        },
+        {
+          "name": "GET /api/v1/profiles/:id (Other User -> 404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/profiles/{{other_user_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "profiles", "{{other_user_id}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Role-Based Authorization (Admin)",
+      "item": [
+        {
+          "name": "GET /api/v1/admin/status (Normal User -> 403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/status",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "admin", "status"]
+            }
+          }
+        },
+        {
+          "name": "GET /api/v1/admin/status (Admin -> 200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_access_token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/status",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "admin", "status"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
