@@ -1,14 +1,18 @@
-import type { Request, Response } from "express";
-import { env } from "../config/env.js";
+import type { NextFunction, Request, Response } from "express";
+import { getHealthStatus } from "../services/health.service.js";
 
 /**
- * Returns service status metadata for readiness and liveness checks.
+ * Handles health-check requests and reports live API and database readiness.
  */
-export function getHealth(_req: Request, res: Response): void {
-  res.status(200).json({
-    status: "ok",
-    service: "photo-gallery-backend",
-    environment: env.nodeEnv,
-    timestamp: new Date().toISOString(),
-  });
+export async function getHealth(
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const report = await getHealthStatus();
+    res.status(report.statusCode).json(report.body);
+  } catch (error) {
+    next(error);
+  }
 }
