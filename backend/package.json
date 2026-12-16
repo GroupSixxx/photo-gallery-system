@@ -10,7 +10,10 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "migrate": "tsx src/scripts/migrate.ts"
+    "migrate": "tsx src/scripts/migrate.ts",
+    "test": "tsx --test tests/*.test.ts",
+    "test:unit": "tsx --test tests/auth.unit.test.ts",
+    "test:integration": "tsx --test tests/auth.integration.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
