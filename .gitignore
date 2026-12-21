@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment files (never commit real secrets)
+.env
+.env.*
+!.env.example
+
+# Logs and runtime data
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+*.pid
+*.seed
+
+# Test and tool caches
+.cache/
+.vite/
+.nyc_output/
+.eslintcache
+.turbo/
+
+# Prisma local artifacts
+**/prisma/*.db
+**/prisma/*.db-journal
+
+# Generated / local uploads
+uploads/
+tmp/
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
