@@ -1,7 +1,6 @@
 import type { AccountStatus, User } from '@prisma/client';
 import { config } from '../config';
 import { logger } from '../lib/logger';
-import { publishEmailVerified, publishPasswordReset, publishUserRegistered } from '../events/publisher';
 import { sessionRepository } from '../repositories/session.repository';
 import { tokenRepository } from '../repositories/token.repository';
 import { userRepository } from '../repositories/user.repository';
@@ -133,8 +132,6 @@ export const authService = {
       }
       throw error;
     }
-
-    await publishUserRegistered(user);
 
     try {
       await emailService.sendVerificationEmail({ to: user.email, token: verificationToken });
@@ -309,24 +306,18 @@ export const authService = {
       throw Errors.tokenExpired();
     }
 
-    const verified = await tokenRepository.verifyEmailWithToken({
+    const verifiedUser = await tokenRepository.verifyEmailWithToken({
       tokenId: record.id,
       userId: record.userId,
-      now,
     });
 
-    if (!verified) {
+    if (!verifiedUser) {
       // Lost a race with another verification or the token expired in between.
       const latest = await tokenRepository.findEmailVerificationByHash(tokenHash);
       if (latest?.usedAt) {
         throw Errors.tokenAlreadyUsed();
       }
       throw Errors.tokenExpired();
-    }
-
-    const user = await userRepository.findById(record.userId);
-    if (user) {
-      await publishEmailVerified(user);
     }
   },
 
@@ -402,24 +393,18 @@ export const authService = {
     }
 
     const passwordHash = await hashPassword(input.newPassword);
-    const reset = await tokenRepository.resetPasswordWithToken({
+    const resetUser = await tokenRepository.resetPasswordWithToken({
       tokenId: record.id,
       userId: record.userId,
       passwordHash,
-      now,
     });
 
-    if (!reset) {
+    if (!resetUser) {
       const latest = await tokenRepository.findPasswordResetByHash(tokenHash);
       if (latest?.usedAt) {
         throw Errors.tokenAlreadyUsed();
       }
       throw Errors.tokenExpired();
-    }
-
-    const user = await userRepository.findById(record.userId);
-    if (user) {
-      await publishPasswordReset(user);
     }
   },
 

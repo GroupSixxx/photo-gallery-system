@@ -1,4 +1,6 @@
-import type { EmailVerificationToken, PasswordResetToken, Prisma } from '@prisma/client';
+import type { EmailVerificationToken, PasswordResetToken, Prisma, User } from '@prisma/client';
+import { AUTH_EVENT_TYPES } from '../events/types';
+import { enqueueAuthEvent } from '../events/outbox';
 import { prisma } from '../lib/prisma';
 
 /**
@@ -34,39 +36,50 @@ export const tokenRepository = {
   },
 
   /**
-   * Atomically consume a verification token and mark the owning user verified.
-   * Returns false if the token was already used or expired by the time the
+   * Atomically consume a verification token, mark the owning user verified,
+   * and insert `auth.user.email_verified` into the outbox. Returns the updated
+   * user, or null if the token was already used or expired by the time the
    * transaction ran (e.g. two simultaneous verification requests).
    */
   verifyEmailWithToken(input: {
     tokenId: string;
     userId: string;
-    now: Date;
-  }): Promise<boolean> {
+  }): Promise<User | null> {
     return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const occurredAt = new Date();
       const consumed = await tx.emailVerificationToken.updateMany({
         where: {
           id: input.tokenId,
           userId: input.userId,
           usedAt: null,
-          expiresAt: { gt: input.now },
+          expiresAt: { gt: occurredAt },
         },
-        data: { usedAt: input.now },
+        data: { usedAt: occurredAt },
       });
 
       if (consumed.count === 0) {
-        return false;
+        return null;
       }
 
-      await tx.user.update({
+      const user = await tx.user.update({
         where: { id: input.userId },
         data: {
           emailVerified: true,
-          emailVerifiedAt: input.now,
+          emailVerifiedAt: occurredAt,
         },
       });
 
-      return true;
+      await enqueueAuthEvent(tx, {
+        eventType: AUTH_EVENT_TYPES.EMAIL_VERIFIED,
+        occurredAt,
+        payload: {
+          userId: user.id,
+          email: user.email,
+          verifiedAt: occurredAt.toISOString(),
+        },
+      });
+
+      return user;
     });
   },
 
@@ -95,42 +108,54 @@ export const tokenRepository = {
   },
 
   /**
-   * Consume a password-reset token, replace the password hash and revoke all
-   * active sessions in one transaction. Revoking sessions is part of the same
-   * commit so a stolen session cannot survive a password reset.
+   * Consume a password-reset token, replace the password hash, revoke all
+   * active sessions, and insert `auth.user.password_reset` into the outbox in
+   * one transaction. Revoking sessions is part of the same commit so a stolen
+   * session cannot survive a password reset. Returns the updated user, or null
+   * when the token was already used or expired.
    */
   resetPasswordWithToken(input: {
     tokenId: string;
     userId: string;
     passwordHash: string;
-    now: Date;
-  }): Promise<boolean> {
+  }): Promise<User | null> {
     return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const occurredAt = new Date();
       const consumed = await tx.passwordResetToken.updateMany({
         where: {
           id: input.tokenId,
           userId: input.userId,
           usedAt: null,
-          expiresAt: { gt: input.now },
+          expiresAt: { gt: occurredAt },
         },
-        data: { usedAt: input.now },
+        data: { usedAt: occurredAt },
       });
 
       if (consumed.count === 0) {
-        return false;
+        return null;
       }
 
-      await tx.user.update({
+      const user = await tx.user.update({
         where: { id: input.userId },
         data: { passwordHash: input.passwordHash },
       });
 
       await tx.authSession.updateMany({
         where: { userId: input.userId, revokedAt: null },
-        data: { revokedAt: input.now },
+        data: { revokedAt: occurredAt },
       });
 
-      return true;
+      await enqueueAuthEvent(tx, {
+        eventType: AUTH_EVENT_TYPES.PASSWORD_RESET,
+        occurredAt,
+        payload: {
+          userId: user.id,
+          email: user.email,
+          resetAt: occurredAt.toISOString(),
+        },
+      });
+
+      return user;
     });
   },
 };

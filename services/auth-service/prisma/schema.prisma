@@ -23,6 +23,15 @@ enum AccountStatus {
   DISABLED
 }
 
+/// Delivery state of a transactional outbox event. PENDING/PROCESSING rows are
+/// retried with bounded backoff; FAILED rows are retained for operator replay.
+enum OutboxEventStatus {
+  PENDING
+  PROCESSING
+  PUBLISHED
+  FAILED
+}
+
 model User {
   id              String        @id @default(uuid()) @db.Uuid
   /// Stored lower-cased and trimmed; normalization happens in the service layer
@@ -97,4 +106,34 @@ model PasswordResetToken {
   @@index([userId])
   @@index([expiresAt])
   @@map("password_reset_tokens")
+}
+
+/// Transactional outbox for auth domain events.
+///
+/// Rows are inserted in the same transaction as the business mutation. The
+/// dispatcher publishes them with RabbitMQ confirms and only marks PUBLISHED
+/// after confirmation. `event_id` and `occurred_at` are generated once and
+/// reused across every publish attempt so retries are duplicates of the same
+/// logical event.
+///
+/// Partial claim/lease/cleanup indexes and check constraints are added in raw
+/// SQL by the `add_auth_outbox` migration because Prisma does not model them.
+model AuthOutboxEvent {
+  eventId      String            @id @map("event_id") @db.Uuid
+  sequence     BigInt            @unique @default(autoincrement())
+  eventType    String            @map("event_type") @db.VarChar(128)
+  eventVersion Int               @default(1) @map("event_version")
+  occurredAt   DateTime          @map("occurred_at") @db.Timestamptz(6)
+  payload      Json
+  status       OutboxEventStatus @default(PENDING)
+  attemptCount Int               @default(0) @map("attempt_count")
+  nextAttemptAt DateTime         @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedBy     String?           @map("locked_by") @db.VarChar(128)
+  lockToken    String?           @map("lock_token") @db.Uuid
+  lockedUntil  DateTime?         @map("locked_until") @db.Timestamptz(6)
+  lastError    String?           @map("last_error")
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  publishedAt  DateTime?         @map("published_at") @db.Timestamptz(6)
+
+  @@map("auth_outbox_events")
 }

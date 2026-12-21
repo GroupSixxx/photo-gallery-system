@@ -70,6 +70,17 @@ const configSchema = z.object({
     ),
   RABBITMQ_EXCHANGE: z.string().min(1).default('auth.events'),
 
+  // Transactional outbox dispatcher. Defaults are intentionally conservative
+  // for the low-volume auth event stream; all values are operator-tunable.
+  OUTBOX_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(100).default(6),
+  OUTBOX_RETRY_BASE_MS: z.coerce.number().int().positive().default(1000),
+  OUTBOX_RETRY_MAX_MS: z.coerce.number().int().positive().default(600_000),
+  OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
+  OUTBOX_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(10),
+  OUTBOX_CONFIRM_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+  OUTBOX_CLAIM_LEASE_MS: z.coerce.number().int().positive().default(30_000),
+  OUTBOX_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
+
   // Rate limiting (per client IP unless noted). Disable only in automated tests.
   RATE_LIMIT_ENABLED: booleanString('true'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
@@ -81,6 +92,23 @@ const configSchema = z.object({
 
   // Comma-separated list of allowed browser origins.
   CORS_ORIGINS: z.string().default('http://localhost:3000'),
+}).superRefine((data, ctx) => {
+  if (data.OUTBOX_RETRY_MAX_MS < data.OUTBOX_RETRY_BASE_MS) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['OUTBOX_RETRY_MAX_MS'],
+      message: 'OUTBOX_RETRY_MAX_MS must be greater than or equal to OUTBOX_RETRY_BASE_MS',
+    });
+  }
+  // A lease shorter than the confirm wait could let another dispatcher reclaim
+  // and republish while the first one is still waiting for a broker confirm.
+  if (data.OUTBOX_CLAIM_LEASE_MS <= data.OUTBOX_CONFIRM_TIMEOUT_MS) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['OUTBOX_CLAIM_LEASE_MS'],
+      message: 'OUTBOX_CLAIM_LEASE_MS must be greater than OUTBOX_CONFIRM_TIMEOUT_MS',
+    });
+  }
 });
 
 export type RawConfig = z.infer<typeof configSchema>;

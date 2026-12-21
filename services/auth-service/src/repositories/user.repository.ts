@@ -1,4 +1,6 @@
 import type { Prisma, User } from '@prisma/client';
+import { AUTH_EVENT_TYPES } from '../events/types';
+import { enqueueAuthEvent } from '../events/outbox';
 import { prisma } from '../lib/prisma';
 
 /**
@@ -15,9 +17,9 @@ export const userRepository = {
   },
 
   /**
-   * Create an unverified user together with its first email-verification
-   * token in one transaction, so registration can never leave a user without
-   * a token row.
+   * Create an unverified user, its first email-verification token, and the
+   * `auth.user.registered` outbox event in one transaction, so registration can
+   * never commit partial state or lose its event.
    */
   createWithVerificationToken(input: {
     email: string;
@@ -26,6 +28,7 @@ export const userRepository = {
     verificationTokenExpiresAt: Date;
   }): Promise<User> {
     return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const occurredAt = new Date();
       const user = await tx.user.create({
         data: {
           email: input.email,
@@ -38,6 +41,16 @@ export const userRepository = {
           userId: user.id,
           tokenHash: input.verificationTokenHash,
           expiresAt: input.verificationTokenExpiresAt,
+        },
+      });
+
+      await enqueueAuthEvent(tx, {
+        eventType: AUTH_EVENT_TYPES.USER_REGISTERED,
+        occurredAt,
+        payload: {
+          userId: user.id,
+          email: user.email,
+          registeredAt: occurredAt.toISOString(),
         },
       });
 

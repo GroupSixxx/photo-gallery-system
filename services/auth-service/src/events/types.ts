@@ -33,3 +33,18 @@ export interface PasswordResetCompletedPayload {
   email: string;
   resetAt: string;
 }
+
+/** Typed mapping for events that the service is currently allowed to emit. */
+export interface AuthEventPayloadMap {
+  [AUTH_EVENT_TYPES.USER_REGISTERED]: UserRegisteredPayload;
+  [AUTH_EVENT_TYPES.EMAIL_VERIFIED]: EmailVerifiedPayload;
+  [AUTH_EVENT_TYPES.PASSWORD_RESET]: PasswordResetCompletedPayload;
+}
+
+export type EmittableAuthEventType = keyof AuthEventPayloadMap;
+
+export const EMITTABLE_AUTH_EVENT_TYPES: readonly EmittableAuthEventType[] = [
+  AUTH_EVENT_TYPES.USER_REGISTERED,
+  AUTH_EVENT_TYPES.EMAIL_VERIFIED,
+  AUTH_EVENT_TYPES.PASSWORD_RESET,
+];

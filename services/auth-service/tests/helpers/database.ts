@@ -8,7 +8,7 @@ import { redis } from '../../src/lib/redis';
  */
 export async function resetAuthTestDatabase(): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE auth_sessions, email_verification_tokens, password_reset_tokens, users RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE auth_sessions, email_verification_tokens, password_reset_tokens, users, auth_outbox_events RESTART IDENTITY CASCADE',
   );
 }
 
