@@ -6,8 +6,9 @@ Photo Gallery System.
 
 - **Owns only:** PostgreSQL database `auth_db` (role `auth_service`). It never reads or writes any
   other service's database, and no cross-service foreign keys exist.
-- **Talks to:** PostgreSQL (`auth_db`), Redis (distributed rate-limit counters), RabbitMQ (domain
-  event publishing), and Mailpit (local SMTP email). It has no consumers/workers and no BullMQ jobs.
+- **Talks to:** PostgreSQL (`auth_db`), Redis (distributed rate-limit counters), RabbitMQ
+  (transactional outbox dispatcher with confirm-channel publishing), and Mailpit (local SMTP
+  email). It has no RabbitMQ consumers and no BullMQ jobs.
 - **Does not** expose public routes through Nginx or the API Gateway yet; the gateway and other
   microservices are not implemented in this step.
 
@@ -20,15 +21,17 @@ Layered strict-TypeScript (Express 5 + Prisma 6) architecture:
 ```text
 services/auth-service/
 ├── prisma/
-│   ├── schema.prisma                 # users, auth_sessions, email_verification_tokens, password_reset_tokens
-│   └── migrations/20261221120000_init/migration.sql
+│   ├── schema.prisma                 # users, sessions, verification/reset tokens, auth_outbox_events
+│   └── migrations/
+│       ├── 20261221120000_init/migration.sql
+│       └── 20261221130000_add_auth_outbox/migration.sql
 ├── scripts/
 │   └── setup-test-db.mjs             # idempotent creation of isolated auth_db_test
 ├── src/
 │   ├── config/index.ts               # fail-fast zod-validated environment config
 │   ├── controllers/                  # thin HTTP adapters (auth, health)
-│   ├── events/                       # event types + RabbitMQ publisher wrapper
-│   ├── lib/                          # logger, Prisma, Redis, RabbitMQ clients
+│   ├── events/                       # event types, envelope serialization, transactional outbox repository + dispatcher
+│   ├── lib/                          # logger, Prisma, Redis, RabbitMQ confirm-channel client
 │   ├── load-env.ts                   # host-side dotenv loading
 │   ├── middleware/                   # request context, auth, validation, rate limit, errors
 │   ├── repositories/                 # data access (users, sessions, tokens)
@@ -133,6 +136,14 @@ value.
 | `REDIS_KEY_PREFIX` | `auth-service` | Namespaces rate-limit keys; tests use `auth-service-test` |
 | `RABBITMQ_URL` | — (required) | `amqp://...` connection string |
 | `RABBITMQ_EXCHANGE` | `auth.events` | Durable topic exchange name |
+| `OUTBOX_MAX_ATTEMPTS` | `6` | Total publish attempts before a transient failure marks the row `FAILED` |
+| `OUTBOX_RETRY_BASE_MS` | `1000` | Exponential backoff base delay (ms) |
+| `OUTBOX_RETRY_MAX_MS` | `600000` | Exponential backoff cap (ms); must be ≥ base |
+| `OUTBOX_POLL_INTERVAL_MS` | `1000` | Idle poll interval for the dispatcher loop |
+| `OUTBOX_BATCH_SIZE` | `10` | Max rows claimed per cycle and max cleanup rows per batch |
+| `OUTBOX_CONFIRM_TIMEOUT_MS` | `10000` | Max wait for RabbitMQ publisher confirm |
+| `OUTBOX_CLAIM_LEASE_MS` | `30000` | Processing lease duration; must be > confirm timeout |
+| `OUTBOX_RETENTION_DAYS` | `7` | Retain `PUBLISHED` rows this many days before bounded cleanup |
 | `RATE_LIMIT_ENABLED` | `true` | Disable only in automated tests |
 | `RATE_LIMIT_WINDOW_MS` | `900000` (15 min) | Fixed rate-limit window |
 | `RATE_LIMIT_REGISTER_MAX` | `5` | Per IP per window |
@@ -286,7 +297,7 @@ Content-Type: application/json
 - **Email:** subject “Verify your Photo Gallery email”; link
   `${APP_BASE_URL}/verify-email?token=<opaque token>`; expires after
   `EMAIL_VERIFICATION_TOKEN_TTL_SECONDS`.
-- **Events:** `auth.user.registered`.
+- **Events:** `auth.user.registered` (inserted into `auth_outbox_events` in the same transaction as the user and verification token; published asynchronously by the outbox dispatcher). The row is committed even when the email later fails with `503`.
 
 ### 6.2 `POST /api/v1/auth/login`
 
@@ -380,7 +391,7 @@ Content-Type: application/json
 - **Success `200`:** `{ "message": "Email verified successfully." }`
 - **Errors:** `400 VALIDATION_ERROR`, `400 INVALID_TOKEN`, `400 TOKEN_EXPIRED`,
   `409 TOKEN_ALREADY_USED`, `429 RATE_LIMITED`.
-- **Events:** `auth.user.email_verified`.
+- **Events:** `auth.user.email_verified` (inserted into the outbox in the same transaction as token consumption and user verification; published asynchronously).
 
 ### 6.7 `POST /api/v1/auth/resend-verification`
 
@@ -448,7 +459,7 @@ Content-Type: application/json
 - **Success `200`:** `{ "message": "Password has been reset. Please sign in again." }`
 - **Errors:** `400 VALIDATION_ERROR`, `400 INVALID_TOKEN`, `400 TOKEN_EXPIRED`,
   `409 TOKEN_ALREADY_USED`, `429 RATE_LIMITED`.
-- **Events:** `auth.user.password_reset`.
+- **Events:** `auth.user.password_reset` (inserted into the outbox in the same transaction as token consumption, password update and session revocation; published asynchronously).
 
 ### 6.10 `GET /api/v1/auth/me`
 
@@ -533,7 +544,8 @@ No connection strings, passwords, or error internals are included in health resp
   Request bodies are not logged at any level.
 - **Startup validation:** fail-fast zod environment validation; PostgreSQL and Redis must be
   reachable before the server listens. RabbitMQ connection is attempted with retry and reported by
-  readiness; event publishing is best-effort (see §10).
+  readiness; the outbox dispatcher starts only after DB initialization and keeps retrying RabbitMQ
+  while pending events remain durable in PostgreSQL (see §10).
 - **Email templates:** separate module (`src/templates/emails.ts`); HTML-escapes dynamic values and
   URL-encodes tokens in links.
 
@@ -550,16 +562,19 @@ Prisma schema: `prisma/schema.prisma` (PostgreSQL). All tables live in `auth_db`
 | `auth_sessions` | Refresh-token sessions | `id` UUID PK, `user_id` FK → `users(id)` ON DELETE CASCADE, `refresh_token_hash` CHAR(64) UNIQUE, `previous_token_hash` CHAR(64) UNIQUE NULL, `expires_at`, `revoked_at`, `last_used_at`, `user_agent` (512), `ip_address` (64), indexes on user/expiry |
 | `email_verification_tokens` | Single-use email verification | `id` UUID PK, `user_id` FK cascade, `token_hash` CHAR(64) UNIQUE, `expires_at`, `used_at`, index on `(user_id, used_at)` |
 | `password_reset_tokens` | Single-use password reset | `id` UUID PK, `user_id` FK cascade, `token_hash` CHAR(64) UNIQUE, `expires_at`, `used_at`, index on `(user_id, used_at)` |
+| `auth_outbox_events` | Transactional outbox for auth domain events | `event_id` UUID PK (= envelope `eventId` = AMQP `messageId`), `sequence` BIGSERIAL UNIQUE, `event_type` VARCHAR(128), `event_version` INT default 1, `occurred_at` TIMESTAMPTZ, `payload` JSONB, `status` enum (`PENDING`/`PROCESSING`/`PUBLISHED`/`FAILED`), `attempt_count`, `next_attempt_at`, `locked_by`, `lock_token` UUID, `locked_until`, `last_error`, `created_at`, `published_at`; checks on `attempt_count`/`event_version`; partial indexes for pending claim, processing lease expiry and published cleanup |
 
-No cross-service foreign keys exist.
+No cross-service foreign keys exist. `auth_outbox_events` has no FK to `users`; its payload
+contains identifiers by value and terminal `FAILED` rows are retained for operator review/replay.
 
 ### Migration workflow
 
-- Initial migration SQL: `prisma/migrations/20261221120000_init/migration.sql`, generated with
-  `prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script`.
+- Initial migration SQL: `prisma/migrations/20261221120000_init/migration.sql` (baseline tables).
+- Outbox migration SQL: `prisma/migrations/20261221130000_add_auth_outbox/migration.sql`
+  (additive: outbox enum/table/constraints/partial indexes; existing tables untouched).
 - Applied with `npx prisma migrate deploy` (runs in the `auth-service-migrate` Compose service and is
-  applied to `auth_db`). `prisma migrate dev` is intentionally not required because the
-  `auth_service` role has no `CREATEDB` privilege for a shadow database.
+  applied to `auth_db` and, for tests, `auth_db_test`). `prisma migrate dev` is intentionally not
+  required because the `auth_service` role has no `CREATEDB` privilege for a shadow database.
 - To change the schema in future, update `schema.prisma`, add a new migration directory, and deploy
   with the migrator.
 
@@ -595,19 +610,69 @@ set -a; . .env.test; set +a; npx prisma migrate deploy
 
 ---
 
-## 10. RabbitMQ domain events
+## 10. RabbitMQ domain events and transactional outbox
 
-- Exchange: durable **topic** exchange named by `RABBITMQ_EXCHANGE` (default `auth.events`).
-- Published on a **confirm channel** (`createConfirmChannel`) with `persistent: true`,
-  `contentType: application/json`, `messageId` = event id, `type` = routing key = event type.
-- Routing key and `eventType` share the same name:
+### Delivery architecture
+
+- **Transactional outbox:** `auth.user.registered`, `auth.user.email_verified` and
+  `auth.user.password_reset` rows are inserted into `auth_outbox_events` inside the **same
+  PostgreSQL transaction** as the business mutation. `eventId` (UUID PK) and `occurredAt` are
+  generated once inside that transaction and all payload timestamps (`registeredAt`/`verifiedAt`/
+  `resetAt`) are stored as ISO strings in JSONB. A business rollback also rolls back its outbox row;
+  a committed mutation always has its event row even if RabbitMQ or the process is unavailable.
+- **Dispatcher lifecycle:** the background dispatcher is started only from `src/server.ts` after
+  PostgreSQL initialization (never from the Express app factory). It runs one non-overlapping poll
+  loop. On startup or reconnect failure the service still starts; `GET /health/ready` reports
+  RabbitMQ down while rows remain durable in PostgreSQL.
+- **Claiming:** each cycle claims at most `OUTBOX_BATCH_SIZE` due `PENDING` rows or expired
+  `PROCESSING` leases in `sequence` order using parameterized SQL with
+  `FOR UPDATE SKIP LOCKED` inside a short transaction. The claim is committed before any broker
+  I/O and sets `PROCESSING`, `locked_by`, a fresh per-row `lock_token` UUID, and
+  `locked_until = now + OUTBOX_CLAIM_LEASE_MS`. Multiple service instances can poll safely, and
+  stale workers are fenced out by `lock_token` on every subsequent update.
+- **Publishing:** the dispatcher serializes each row into the existing envelope and publishes
+  sequentially on a durable topic exchange confirm channel (`RABBITMQ_EXCHANGE`, default
+  `auth.events`) with `persistent: true`, `contentType: application/json`,
+  `contentEncoding: utf-8`, `messageId = eventId`, `timestamp`, `type = eventType`, `appId =
+  auth-service`, and routing key = `eventType`. It awaits the publisher confirm (bounded by
+  `OUTBOX_CONFIRM_TIMEOUT_MS`) and marks the row `PUBLISHED` with `published_at` only after the
+  confirm, using the same `lock_token`.
+- **Failure handling:** connection errors, broker nacks, close and confirm timeout are transient:
+  the row returns to `PENDING` with `attempt_count + 1`, sanitized `last_error`, and
+  `next_attempt_at = now + exponential backoff with jitter` (base `OUTBOX_RETRY_BASE_MS`, cap
+  `OUTBOX_RETRY_MAX_MS`). After `OUTBOX_MAX_ATTEMPTS` total attempts the row is marked `FAILED`.
+  Serialization/envelope validation errors (invalid UUID/type/version/payload, including the
+  reserved `auth.user.account_status_changed`) mark the row `FAILED` immediately on the first
+  attempt. Invalid rows are never retried forever and `FAILED` rows are retained as a quarantine.
+- **Cleanup:** each non-stopping cycle deletes a bounded batch of at most `OUTBOX_BATCH_SIZE`
+  `PUBLISHED` rows whose `published_at` is older than `OUTBOX_RETENTION_DAYS` (default 7).
+  `PENDING`, `PROCESSING` and `FAILED` rows are never cleaned automatically.
+- **Shutdown:** a shutdown signal stops claiming, wakes the poll loop, lets the in-flight publish
+  finish within the confirm timeout, releases unprocessed claimed rows back to `PENDING`, then
+  closes RabbitMQ, Redis and PostgreSQL. Any row whose lease expires because of a crash is
+  reclaimed after `locked_until`; no event is lost.
+- **At-least-once, never exactly-once:** retries reuse the stored `event_id` and `occurred_at`.
+  If the process crashes after the broker confirms but before `PUBLISHED` is committed, or a
+  confirm times out after the broker accepted the message, the event is published again with the
+  **same `eventId`**. Consumers must be idempotent and deduplicate by `eventId` in their own
+  database (or by an explicit natural key) and tolerate out-of-order events; reconcile via REST
+  where needed. Ordering is best-effort from sequence order in a single dispatcher instance, not
+  a global delivery-order guarantee.
+- **Manual replay of `FAILED` rows:** operator procedure — inspect the row (`last_error`,
+  `event_type`, `payload`), fix the underlying problem (for example a malformed deploy), then
+  requeue it explicitly with the same `event_id`/`occurred_at`, e.g.:
+  `UPDATE auth_outbox_events SET status = 'PENDING', attempt_count = 0, next_attempt_at = now(), locked_by = NULL, lock_token = NULL, locked_until = NULL, last_error = NULL WHERE event_id = '<uuid>';`
+  The dispatcher will publish it on the next cycle; consumers may see the same `eventId` and must
+  deduplicate. Replay is intentionally manual and its operational SLA remains an open item.
+
+The event catalog is unchanged:
 
 | Event | Trigger | Data fields |
 | --- | --- | --- |
 | `auth.user.registered` | Successful registration (even if verification email delivery then fails; account exists) | `userId`, `email`, `registeredAt` |
 | `auth.user.email_verified` | Successful `verify-email` | `userId`, `email`, `verifiedAt` |
 | `auth.user.password_reset` | Successful `reset-password` | `userId`, `email`, `resetAt` |
-| `auth.user.account_status_changed` | Reserved for a future account-management flow; **never emitted yet** | — |
+| `auth.user.account_status_changed` | Reserved for a future account-management flow; **never emitted** (a stored row with this type is marked `FAILED` permanently) | — |
 
 Envelope:
 
@@ -623,20 +688,8 @@ Envelope:
 ```
 
 Payloads never include passwords, password hashes, tokens, or token hashes. This service only
-**publishes** events; it has no RabbitMQ consumers.
-
-### Reliability limitations (important)
-
-- **No transactional outbox.** Events are published after the database transaction commits, on a
-  best-effort basis. If the process crashes or the broker is unreachable between the DB commit and
-  the broker confirm, the event can be lost. Publishing failures are logged and return `false`, but
-  the already-committed HTTP request still succeeds.
-- **Reconnect is lazy.** If RabbitMQ is down at startup or disconnects, readiness reports
-  `rabbitmq: down`; the publisher retries on the next event publish. Events attempted while
-  disconnected are not buffered or retried.
-- **At-least-once duplicates are possible** under client retries or redelivery scenarios; consumers
-  must be idempotent (deduplicate by `eventId` or natural keys) and can reconcile via REST.
-- No dead-letter queue, publisher-side retry queue, or event store exists yet.
+**publishes** events; it has no RabbitMQ consumers. Optional `correlationId` remains unresolved
+under shared decision D-05 and is not added by this outbox implementation.
 
 ---
 
@@ -695,7 +748,7 @@ npm run typecheck
 npm run lint
 npm run test:unit
 npm run test:integration
-npm test                 # all 14 files / 79 tests
+npm test                 # all 19 files / 113 tests
 ```
 
 What is covered:
@@ -705,8 +758,16 @@ What is covered:
   generation/hash/constant-time compare/expiry; email normalization; zod validators (valid/invalid,
   strict fields, password policy, token lengths); `authenticate` middleware; fail-fast config
   validation (defaults, coercion, missing/short/invalid values without echoing secrets); email
-  template content and HTML/URL escaping.
+  template content and HTML/URL escaping; outbox envelope serialization/stability/reserved event
+  rejection; exponential backoff/jitter, error sanitization and truncation; confirm-channel
+  connection/reconnect/confirm-timeout/shutdown behavior; dispatcher lifecycle, sequential
+  confirms, retry/exhaustion/permanent failures, fencing, publisher outage, cleanup and bounded
+  shutdown with attempt-preserving release.
 - **Integration (`tests/integration/`):**
+  - `outbox-repository.test.ts`: real PostgreSQL transactional rollback/commit, sequence-ordered
+    claim of due pending rows and expired leases, `FOR UPDATE SKIP LOCKED` concurrent claims,
+    `lock_token` fencing, retry/release/fail transitions, retained `FAILED` rows and bounded
+    cleanup of only old `PUBLISHED` rows.
   - `auth.test.ts`: registration (normalization, hashing, hashed token storage, Mailpit delivery
     and link, duplicates, validation, malformed JSON, response secrecy), login (blocks unverified,
     generic unknown/wrong-password error, suspended/disabled, token issuance + hashed refresh
@@ -724,9 +785,16 @@ What is covered:
     independent counters per limiter name, disabled bypass.
   - `health.test.ts`: liveness, readiness 200 with all dependencies, readiness 503 when RabbitMQ
     publisher is closed and recovery, JSON 404 without stack traces, no config leakage.
-  - `events.test.ts`: real RabbitMQ consumer on temporary queue verifies
-    `auth.user.registered`, `auth.user.email_verified`, `auth.user.password_reset` envelopes and
-    that no password/token/hash fields are published.
+  - `events.test.ts`: real database + RabbitMQ broker + temporary consumer queue verifies
+    `auth.user.registered`, `auth.user.email_verified`, `auth.user.password_reset` envelopes,
+    routing keys, confirm-channel AMQP properties (`messageId`, `type`, `appId`, persistent),
+    `PUBLISHED` outbox state, no password/token/hash fields, pending persistence while RabbitMQ is
+    unavailable then publication with the same `eventId`/`occurredAt` after reconnect, `503
+    EMAIL_DELIVERY_FAILED` still committing account + event, and permanent `FAILED` handling of a
+    reserved/invalid stored event row.
+
+Integration test helpers truncate `auth_outbox_events` with the other tables and stop any active
+test dispatcher before cleanup; importing `app` never starts the background dispatcher.
 
 Unit tests do not require infrastructure; integration tests require the local Compose stack and
 `auth_db_test` (see §8). Tests never touch `auth_db`.
@@ -735,8 +803,13 @@ Unit tests do not require infrastructure; integration tests require the local Co
 
 ## 14. Known limitations and future considerations
 
-- **No transactional outbox** for RabbitMQ events; see §10 for failure semantics (best-effort
-  after commit, lazy reconnect, possible duplicates).
+- **At-least-once delivery, not exactly-once:** the transactional outbox prevents losing committed
+  events, but duplicates with the same `eventId` can occur on crash/confirm-timeout windows and
+  ordering across events is best-effort; consumers must deduplicate by `eventId` (see §10).
+- **`FAILED` outbox rows require manual replay/quarantine handling** and have no automatic expiry;
+  retention/cleanup only removes old `PUBLISHED` rows. Cleanup of expired auth tokens/sessions is
+  still not part of this service.
+- **Optional `correlationId`** is not emitted; the shared decision D-05 remains unresolved.
 - **Access tokens are stateless** until expiry: logout/logout-all/password-reset revoke refresh
   sessions immediately, but an already-issued access token remains valid for its short TTL (default
   15 minutes). The API Gateway or individual services may add deny-list/JTI checks later if needed.
@@ -749,9 +822,9 @@ Unit tests do not require infrastructure; integration tests require the local Co
 - **No email verification enforcement on login bypass** beyond the `EMAIL_NOT_VERIFIED` check; there
   is no admin endpoint to change account status yet (`auth.user.account_status_changed` is
   reserved).
-- **No cleanup job for expired tokens/sessions**: expired rows remain until overwritten or purged;
-  queries always filter by expiry/revocation so correctness is unaffected. A future scheduled
-  cleanup job is recommended.
+- **No cleanup job for expired tokens/sessions**: expired token/session rows remain until
+  overwritten or purged; queries always filter by expiry/revocation so correctness is unaffected. A
+  future scheduled cleanup job is recommended.
 - **Failed-login audit trail / security notifications** are not implemented (only structured log
   lines without PII in bodies).
 - **`auth.user.registered` can be emitted before email delivery failure** (account exists), as

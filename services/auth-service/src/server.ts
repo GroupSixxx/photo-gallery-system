@@ -1,16 +1,17 @@
 import './load-env';
 import { app } from './app';
 import { config } from './config';
+import { outboxDispatcher } from './events/outbox-dispatcher';
 import { logger } from './lib/logger';
 import { prisma } from './lib/prisma';
 import { closeEventPublisher, connectEventPublisher } from './lib/rabbitmq';
 import { redis } from './lib/redis';
 
 /**
- * Retry the RabbitMQ publisher connection a few times during startup.
- * Event publishing is best-effort (see lib/rabbitmq.ts): if the broker is
- * still unreachable the service still starts, readiness reports RabbitMQ as
- * down, and publishEvent retries lazily on later requests.
+ * Attempt an initial RabbitMQ publisher connection a few times during startup.
+ * If the broker is still unreachable the service still starts: readiness
+ * reports RabbitMQ as down, auth requests keep writing outbox rows
+ * transactionally, and the outbox dispatcher keeps retrying the connection.
  */
 async function connectRabbitWithRetry(attempts: number): Promise<void> {
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -26,7 +27,9 @@ async function connectRabbitWithRetry(attempts: number): Promise<void> {
       }
     }
   }
-  logger.warn('Starting without an active RabbitMQ connection; domain events may be lost until reconnected');
+  logger.warn(
+    'Starting without an active RabbitMQ connection; outbox events remain durable and will publish after reconnect',
+  );
 }
 
 async function main(): Promise<void> {
@@ -40,6 +43,12 @@ async function main(): Promise<void> {
 
   await connectRabbitWithRetry(5);
 
+  // Start outbox dispatch only after PostgreSQL is initialized and never from
+  // the Express app factory, so tests that import `app` do not start a
+  // background publisher implicitly.
+  outboxDispatcher.start();
+  logger.info('Outbox dispatcher started');
+
   const server = app.listen(config.PORT, () => {
     logger.info('Authentication Service listening', {
       port: config.PORT,
@@ -51,12 +60,29 @@ async function main(): Promise<void> {
   server.requestTimeout = 30_000;
   server.headersTimeout = 35_000;
 
+  let shuttingDown = false;
   const shutdown = (signal: NodeJS.Signals): void => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
     logger.info('Shutdown signal received', { signal });
+
+    // Stop claiming new outbox rows immediately; the in-flight publish is
+    // allowed to finish within the confirm timeout.
+    const dispatcherStopped = outboxDispatcher.stop(config.OUTBOX_CONFIRM_TIMEOUT_MS + 1_000);
 
     server.close(() => {
       void (async () => {
-        await closeEventPublisher();
+        const stopped = await dispatcherStopped;
+        if (!stopped) {
+          // Closing RabbitMQ aborts a hung confirm so the dispatcher can
+          // release/retry the row instead of leaking an unresolved promise.
+          await closeEventPublisher();
+          await outboxDispatcher.waitForStopped(2_000);
+        } else {
+          await closeEventPublisher();
+        }
         try {
           await redis.quit();
         } catch {
@@ -68,7 +94,7 @@ async function main(): Promise<void> {
     });
 
     // Force-exit if in-flight connections prevent a graceful close.
-    setTimeout(() => process.exit(1), 10_000).unref();
+    setTimeout(() => process.exit(1), 15_000).unref();
   };
 
   process.on('SIGTERM', () => shutdown('SIGTERM'));

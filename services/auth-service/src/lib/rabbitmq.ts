@@ -1,7 +1,9 @@
-import { randomUUID } from 'node:crypto';
 import * as amqp from 'amqplib';
 import { config } from '../config';
+import type { SerializedOutboxEvent } from '../events/envelope';
 import { logger } from './logger';
+
+export type { DomainEventEnvelope } from '../events/envelope';
 
 type AmqpConnection = Awaited<ReturnType<typeof amqp.connect>>;
 type AmqpConfirmChannel = Awaited<ReturnType<AmqpConnection['createConfirmChannel']>>;
@@ -9,64 +11,125 @@ type AmqpConfirmChannel = Awaited<ReturnType<AmqpConnection['createConfirmChanne
 /**
  * RabbitMQ domain-event publisher.
  *
- * Design choice: a single topic exchange (`auth.events`) with durable
- * messages published on a confirm channel. Publishing happens after the
- * database transaction commits and is best-effort: a publish failure is logged
- * and returns `false`, but it never fails the already-committed auth request.
+ * A single durable topic exchange (`auth.events` by default) is published to
+ * on a confirm channel. Every outbox event is sent as a persistent JSON
+ * message whose `messageId` is the stable outbox `eventId`. `publishSerializedEvent`
+ * resolves only after the broker confirms the message; failures, connection
+ * closes and confirm timeouts reject the promise so the outbox dispatcher can
+ * retain and retry the row.
  *
- * This is NOT a transactional outbox. If the process crashes between the DB
- * commit and the broker confirm, the event can be lost; consumers must be
- * idempotent and reconcile through REST where needed. This limitation is
- * documented in services/auth-service/README.md.
+ * Delivery is at-least-once: a crash after the broker confirms but before the
+ * outbox row is marked PUBLISHED causes a duplicate publish with the same
+ * eventId. Consumers must deduplicate by `eventId`.
  */
+
+const CONNECT_TIMEOUT_MS = 10_000;
 
 let connection: AmqpConnection | null = null;
 let channel: AmqpConfirmChannel | null = null;
 let connectPromise: Promise<void> | null = null;
+let connectionEpoch = 0;
 
-export interface DomainEventEnvelope<T> {
-  eventId: string;
-  eventType: string;
-  occurredAt: string;
-  service: 'auth-service';
-  version: 1;
-  data: T;
+async function safeCloseConnection(conn: AmqpConnection): Promise<void> {
+  try {
+    await conn.close();
+  } catch {
+    // Already closed or closing; nothing to do.
+  }
+}
+
+async function safeCloseChannel(ch: AmqpConfirmChannel): Promise<void> {
+  try {
+    await ch.close();
+  } catch {
+    // Already closed or closing; nothing to do.
+  }
+}
+
+export interface PublishEventOptions {
+  confirmTimeoutMs?: number;
 }
 
 /** Open the AMQP connection, confirm channel and assert the durable exchange. */
 export async function connectEventPublisher(): Promise<void> {
-  if (channel) {
+  if (channel && connection) {
     return;
   }
   if (connectPromise) {
     return connectPromise;
   }
 
-  connectPromise = (async () => {
-    const conn = await amqp.connect(config.RABBITMQ_URL);
+  const epoch = connectionEpoch;
+  const promise = (async () => {
+    const conn = await amqp.connect(config.RABBITMQ_URL, {
+      timeout: CONNECT_TIMEOUT_MS,
+    });
+    let ch: AmqpConfirmChannel | null = null;
+    let closed = false;
+
     conn.on('error', (error: Error) => {
       logger.warn('RabbitMQ connection error', { reason: error.message });
     });
     conn.on('close', () => {
-      connection = null;
-      channel = null;
+      closed = true;
+      if (connection === conn) {
+        connection = null;
+        channel = null;
+      }
+      if (ch && channel === ch) {
+        channel = null;
+      }
       logger.warn('RabbitMQ connection closed');
     });
 
-    const ch = await conn.createConfirmChannel();
-    ch.on('error', (error: Error) => {
-      logger.warn('RabbitMQ channel error', { reason: error.message });
-    });
-    await ch.assertExchange(config.RABBITMQ_EXCHANGE, 'topic', { durable: true });
+    try {
+      ch = await conn.createConfirmChannel();
+      ch.on('error', (error: Error) => {
+        logger.warn('RabbitMQ channel error', { reason: error.message });
+      });
+      ch.on('close', () => {
+        const wasCurrent = channel === ch || connection === conn;
+        if (ch && channel === ch) {
+          channel = null;
+        }
+        if (connection === conn) {
+          connection = null;
+        }
+        // A closed channel leaves the TCP connection unusable for confirms;
+        // close it so the next publish reconnects through one clean path.
+        if (wasCurrent && !closed) {
+          closed = true;
+          void safeCloseConnection(conn);
+        }
+        logger.warn('RabbitMQ channel closed');
+      });
 
-    connection = conn;
-    channel = ch;
+      await ch.assertExchange(config.RABBITMQ_EXCHANGE, 'topic', { durable: true });
+
+      if (epoch !== connectionEpoch || closed) {
+        throw new Error('RabbitMQ publisher was closed while connecting');
+      }
+
+      connection = conn;
+      channel = ch;
+    } catch (error) {
+      if (ch) {
+        await safeCloseChannel(ch);
+      }
+      if (!closed) {
+        await safeCloseConnection(conn);
+      }
+      throw error;
+    }
   })();
 
+  connectPromise = promise;
   try {
-    await connectPromise;
+    await promise;
   } finally {
-    connectPromise = null;
+    if (connectPromise === promise) {
+      connectPromise = null;
+    }
   }
 }
 
@@ -76,76 +139,115 @@ export function isEventPublisherReady(): boolean {
 }
 
 /**
- * Publish one domain event with publisher confirms.
- * Never throws: returns false (and logs) when the broker is unavailable.
+ * Publish one pre-serialized outbox event and await its publisher confirm.
+ *
+ * Rejects on connection loss, broker nack, confirm timeout or shutdown. On
+ * timeout the channel/connection is torn down so a late confirm can never be
+ * mistaken for success on later messages; the dispatcher reconnects lazily.
  */
-export async function publishEvent<T>(
-  eventType: string,
-  data: T,
-): Promise<boolean> {
-  let ch = channel;
+export async function publishSerializedEvent(
+  event: SerializedOutboxEvent,
+  options: PublishEventOptions = {},
+): Promise<void> {
+  const confirmTimeoutMs = options.confirmTimeoutMs ?? config.OUTBOX_CONFIRM_TIMEOUT_MS;
+
+  if (!channel) {
+    await connectEventPublisher();
+  }
+  const ch = channel;
   if (!ch) {
-    // Lazy reconnection: if the broker was unavailable at startup or the
-    // connection dropped, try once more before giving up on this event.
+    throw new Error('RabbitMQ publisher is not connected');
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+
+    const finish = (error?: unknown): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      if (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      } else {
+        resolve();
+      }
+    };
+
+    const timer = setTimeout(() => {
+      finish(new Error(`RabbitMQ publisher confirm timed out after ${confirmTimeoutMs}ms`));
+      // Tear down this channel/connection so the broker cannot later confirm
+      // another queued message after this publish has already been retried.
+      const conn = connection;
+      if (channel === ch) {
+        channel = null;
+        if (connection === conn) {
+          connection = null;
+        }
+      }
+      void (async () => {
+        await safeCloseChannel(ch);
+        if (conn) {
+          await safeCloseConnection(conn);
+        }
+      })();
+    }, confirmTimeoutMs);
+    timer.unref?.();
+
     try {
-      await connectEventPublisher();
-      ch = channel;
-    } catch {
-      ch = null;
+      ch.publish(
+        config.RABBITMQ_EXCHANGE,
+        event.routingKey,
+        event.body,
+        {
+          persistent: true,
+          contentType: 'application/json',
+          contentEncoding: 'utf-8',
+          messageId: event.envelope.eventId,
+          timestamp: Math.floor(Date.now() / 1000),
+          type: event.envelope.eventType,
+          appId: 'auth-service',
+        },
+        (error) => {
+          if (error) {
+            finish(error instanceof Error ? error : new Error(String(error)));
+          } else {
+            finish();
+          }
+        },
+      );
+    } catch (error) {
+      finish(error);
     }
-  }
-  if (!ch) {
-    logger.warn('RabbitMQ publisher not ready; event not published', { eventType });
-    return false;
-  }
+  });
 
-  const envelope: DomainEventEnvelope<T> = {
-    eventId: randomUUID(),
-    eventType,
-    occurredAt: new Date().toISOString(),
-    service: 'auth-service',
-    version: 1,
-    data,
-  };
-
-  try {
-    ch.publish(
-      config.RABBITMQ_EXCHANGE,
-      eventType,
-      Buffer.from(JSON.stringify(envelope), 'utf8'),
-      {
-        persistent: true,
-        contentType: 'application/json',
-        contentEncoding: 'utf-8',
-        messageId: envelope.eventId,
-        timestamp: Math.floor(Date.now() / 1000),
-        type: eventType,
-        appId: 'auth-service',
-      },
-    );
-    await ch.waitForConfirms();
-    logger.info('Domain event published', { eventType, eventId: envelope.eventId });
-    return true;
-  } catch (error) {
-    logger.error('Failed to publish domain event', {
-      eventType,
-      eventId: envelope.eventId,
-      reason: error instanceof Error ? error.message : 'unknown',
-    });
-    return false;
-  }
+  logger.info('Domain event published', {
+    eventType: event.envelope.eventType,
+    eventId: event.envelope.eventId,
+  });
 }
 
-/** Gracefully close the publisher during shutdown. */
+/** Gracefully close the publisher during shutdown or in tests. */
 export async function closeEventPublisher(): Promise<void> {
+  connectionEpoch += 1;
   const conn = connection;
+  const ch = channel;
+  const pendingConnect = connectPromise;
   connection = null;
   channel = null;
+
+  if (ch) {
+    await safeCloseChannel(ch);
+  }
   if (conn) {
+    await safeCloseConnection(conn);
+  }
+  if (pendingConnect) {
     try {
-      await conn.close();
+      await pendingConnect;
     } catch {
-      // Connection may already be closed; nothing to do during shutdown.
+      // A connection refused during shutdown is expected.
     }
   }
 }

@@ -26,6 +26,14 @@ describe('loadConfig', () => {
     expect(config.RATE_LIMIT_ENABLED).toBe(true);
     expect(config.TRUST_PROXY).toBe(false);
     expect(config.corsOrigins).toEqual(['http://localhost:3000']);
+    expect(config.OUTBOX_MAX_ATTEMPTS).toBe(6);
+    expect(config.OUTBOX_RETRY_BASE_MS).toBe(1_000);
+    expect(config.OUTBOX_RETRY_MAX_MS).toBe(600_000);
+    expect(config.OUTBOX_POLL_INTERVAL_MS).toBe(1_000);
+    expect(config.OUTBOX_BATCH_SIZE).toBe(10);
+    expect(config.OUTBOX_CONFIRM_TIMEOUT_MS).toBe(10_000);
+    expect(config.OUTBOX_CLAIM_LEASE_MS).toBe(30_000);
+    expect(config.OUTBOX_RETENTION_DAYS).toBe(7);
   });
 
   it('coerces numeric and boolean strings and splits CORS origins', () => {
@@ -71,5 +79,16 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...validEnv, APP_BASE_URL: 'not-a-url' })).toThrow(/APP_BASE_URL/);
     expect(() => loadConfig({ ...validEnv, BCRYPT_SALT_ROUNDS: '3' })).toThrow(/BCRYPT_SALT_ROUNDS/);
     expect(() => loadConfig({ ...validEnv, RATE_LIMIT_ENABLED: 'yes' })).toThrow(/RATE_LIMIT_ENABLED/);
+    expect(() => loadConfig({ ...validEnv, OUTBOX_BATCH_SIZE: '0' })).toThrow(/OUTBOX_BATCH_SIZE/);
+    expect(() =>
+      loadConfig({ ...validEnv, OUTBOX_RETRY_BASE_MS: '5000', OUTBOX_RETRY_MAX_MS: '1000' }),
+    ).toThrow(/OUTBOX_RETRY_MAX_MS/);
+    expect(() =>
+      loadConfig({
+        ...validEnv,
+        OUTBOX_CLAIM_LEASE_MS: '1000',
+        OUTBOX_CONFIRM_TIMEOUT_MS: '1000',
+      }),
+    ).toThrow(/OUTBOX_CLAIM_LEASE_MS/);
   });
 });

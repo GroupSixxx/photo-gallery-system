@@ -6,8 +6,9 @@
 > describes, recording the branch, commit, and verification performed.
 
 **Last verified:** 2026-12-21
-**Repository snapshot verified at:** branch `develop`, commit `6a81e8c` (merge of
-`feature/auth-service`), `feature/auth-service` at `c796843`, `main` at `d75e99f`.
+**Repository snapshot verified at:** branch `feature/auth-event-reliability` (commit
+`feat(auth): implement transactional outbox`), based on `develop` at `464c092`, after
+`feature/auth-service` merged at `6a81e8c`; `main` at `d75e99f`.
 **Legend:** `[x]` verified complete · `[ ]` not complete / not verified.
 
 ---
@@ -93,8 +94,8 @@ messaging, or external email providers.
 | --- | --- | --- |
 | Project Foundation | Shared | **In progress** — architecture, tech selection, repository/Git, directory structure, development standards, root README verified; formal requirements and functional/non-functional requirements documents are not present |
 | Infrastructure | Shared | **Core complete (verified)** — Compose stack, network, volumes, health checks, local-only ports, PostgreSQL 8 DBs/roles/isolation, Redis, RabbitMQ, MinIO private bucket, Mailpit, Nginx `/healthz` all verified; full RabbitMQ queue topology and service-specific MinIO credentials/policies pending |
-| Authentication Service | Mahlet | **Complete (verified)** — implementation, schema/migration, REST API, security controls, Mailpit email, Redis rate limiting, RabbitMQ publishing, Docker integration, documentation, and 79/79 tests passing |
-| Authentication Reliability | Mahlet | **Not started** — transactional outbox, retry/failure handling, delivery guarantees, cleanup |
+| Authentication Service | Mahlet | **Complete (verified)** — implementation, schema/migrations (including transactional outbox), REST API, security controls, Mailpit email, Redis rate limiting, reliable outbox event delivery, Docker integration, documentation, and 113/113 tests passing |
+| Authentication Reliability | Mahlet | **Complete (verified)** — transactional outbox, claim/fencing, confirm-channel publisher, retry/backoff/failure quarantine, at-least-once guarantees documented, bounded cleanup, graceful shutdown, unit/PostgreSQL/RabbitMQ integration tests |
 | User/Profile Service | Mahlet | **Not started** *(placeholder only)* |
 | Album Service | Mahlet | **Not started** *(placeholder only)* |
 | Comment Service | Mahlet | **Not started** *(placeholder only)* |
@@ -107,7 +108,7 @@ messaging, or external email providers.
 | Frontend | To be agreed | **Not started** — `client/` contains only placeholder `.gitkeep` files |
 | System Integration | Shared | **Not started** — auth-service event publisher verified in isolation, but no cross-service integrations exist yet |
 | Security Review | Shared | **Not started at system level** — auth-service baseline and infrastructure isolation verified; full-system review blocked on remaining services/frontend |
-| Final Testing | Shared | **Not started** — auth-service suite passing (79/79); full-system E2E, coverage review, and complete quality gates pending |
+| Final Testing | Shared | **Not started** — auth-service suite passing (113/113); full-system E2E, coverage review, and complete quality gates pending |
 | Final Documentation | Shared | **In progress** — root README, development standards, Docker infrastructure guide, and auth-service README exist; cross-service API/event/deployment/demo documentation pending |
 
 ---
@@ -116,10 +117,9 @@ messaging, or external email providers.
 
 Evidence inspected before updating this file:
 
-- **Git:** current branch `develop`; local branches `main` (`d75e99f`), `develop` (`6a81e8c`),
-  `feature/auth-service` (`c796843`); `develop` is ahead of `origin/develop` by 2 commits
-  (`c796843`, `6a81e8c`) and has not been pushed. Working tree was clean before `PROGRESS.md` was
-  added.
+- **Git:** current branch `feature/auth-event-reliability` based on `develop` (`464c092`); local
+  branches `main` (`d75e99f`), `develop`, `feature/auth-service` (`c796843`); `feature/auth-event-reliability`
+  adds the transactional outbox commit `feat(auth): implement transactional outbox` (not pushed).
 - **Commit history:** `d75e99f Initial commit` → `3b963b9 chore: establish project structure and
   local infrastructure` → `c796843 feat(auth): implement authentication service` → `6a81e8c Merge
   branch 'feature/auth-service' into develop`.
@@ -139,15 +139,17 @@ Evidence inspected before updating this file:
 - **PostgreSQL:** all eight databases exist with owners matching their service roles; attempting to
   connect as `auth_service` to `user_db` fails with `permission denied for database "user_db"`
   (isolation verified). `auth_db` contains `_prisma_migrations`, `users`, `auth_sessions`,
-  `email_verification_tokens`, `password_reset_tokens`.
+  `email_verification_tokens`, `password_reset_tokens`, and `auth_outbox_events`; migration
+  `20261221130000_add_auth_outbox` applied to `auth_db` and `auth_db_test`.
 - **RabbitMQ:** only application user `photo_gallery` (administrator) exists (no `guest`);
   exchanges `auth.events` (topic) and `auth.events.test` (topic) exist; no durable queues declared yet
-  (event integration tests use a temporary exclusive queue).
+  (event integration tests use a temporary exclusive queue). Outbox rows persist across broker
+  outages and publish after reconnect with the same event id/timestamp.
 - **MinIO:** init logs show bucket `photo-gallery` created with private access;
   `infrastructure/minio/` itself has no custom files (`.gitkeep` only).
 - **Auth service verification re-run:** `npm run typecheck` pass, `npm run lint` pass, `npm test`
-  → **14 test files, 79/79 tests passed** (8 unit files / 39 tests, 6 integration files / 40 tests),
-  `npm run build` pass.
+  → **19 test files, 113/113 tests passed** (12 unit files / 64 tests, 7 integration files / 49
+  tests), `npm run build` pass.
 - **No frontend implementation:** no `package.json`, Vite config, React source, Tailwind config, or
   frontend tests exist under `client/`.
 
@@ -253,8 +255,8 @@ Evidence inspected before updating this file:
 
 - [x] Service structure (layered `config/controllers/services/repositories/routes/middleware/validators/events/utils/templates/types/lib`, `app.ts`, `server.ts`).
 - [x] Express and TypeScript configuration (Express 5.3, TypeScript 5.9 strict with `noUncheckedIndexedAccess`/`noUnused*`, build config, ESLint flat config).
-- [x] Prisma schema (`users`, `auth_sessions`, `email_verification_tokens`, `password_reset_tokens`; no cross-service FKs).
-- [x] Database migration (`prisma/migrations/20261221120000_init/migration.sql`, applied to `auth_db` and `auth_db_test`; Compose migrator reports no pending migrations).
+- [x] Prisma schema (`users`, `auth_sessions`, `email_verification_tokens`, `password_reset_tokens`, `auth_outbox_events`; no cross-service FKs).
+- [x] Database migrations (`20261221120000_init` baseline plus additive `20261221130000_add_auth_outbox`, applied to `auth_db` and `auth_db_test`; Compose migrator reports no pending migrations).
 - [x] User registration (`POST /api/v1/auth/register`, email normalization, bcrypt hash, unverified account, verification email, `auth.user.registered` event).
 - [x] User login (`POST /api/v1/auth/login`, generic `INVALID_CREDENTIALS`, blocks unverified/inactive, creates session + tokens).
 - [x] JWT access tokens (HS256, issuer/audience/type/expiry validation, 15 min default TTL, no sensitive claims).
@@ -268,26 +270,26 @@ Evidence inspected before updating this file:
 - [x] Authenticated user endpoint (`GET /api/v1/auth/me`).
 - [x] Redis rate limiting (per-IP fixed-window via `express-rate-limit` + `rate-limit-redis`; separate counters per endpoint; 429 `RATE_LIMITED`; fail-closed store errors).
 - [x] RabbitMQ event publishing (durable `auth.events` topic exchange, confirm channel, persistent JSON messages; registered/email_verified/password_reset; reserved `auth.user.account_status_changed` constant only).
+- [x] Transactional outbox (`auth_outbox_events` written in the same Prisma transaction as registration, email verification, and password reset; sequence-ordered `FOR UPDATE SKIP LOCKED` claims with `lock_token` fencing; background dispatcher started only after DB initialization in `server.ts`; awaits publisher confirms before `PUBLISHED`; exponential backoff + jitter retries; permanent-envelope and exhausted-attempt `FAILED` quarantine; bounded cleanup of old `PUBLISHED` rows only; graceful shutdown releases unprocessed claims; at-least-once with stable `eventId`/`occurredAt` and documented consumer deduplication).
 - [x] Mailpit email integration (Nodemailer SMTP, separate HTML/text templates for verification and reset, expiry text, encoded/escaped links).
 - [x] Input validation (zod strict schemas, email/password rules, unknown fields rejected, 16 KB JSON body limit, malformed JSON handled cleanly).
 - [x] Security middleware (Helmet, CORS allow-list, `x-powered-by` disabled, request IDs, `TRUST_PROXY` opt-in, body size limit, server timeouts).
 - [x] Error handling (centralized error handler with stable error codes/envelope, no stack traces/internal details to clients, JSON 404).
 - [x] Logging (structured JSON logs, sensitive-key redaction, request metadata only, no bodies/tokens/passwords/secrets; verified via secret scan with 0 matches).
 - [x] Docker configuration (`Dockerfile` multi-stage base/deps/build/migrator/runtime, pinned `node:24.24.0-bookworm-slim`, non-root `node` user, `.dockerignore`, Compose `auth-service-migrate` + `auth-service`, healthcheck on `/health/ready`, localhost-only port).
-- [x] Unit tests (8 files, 39 tests: password, JWT, tokens, email normalization, validators, authenticate middleware, config validation, email templates).
-- [x] Integration tests (6 files, 40 tests against real Postgres `auth_db_test`, Redis, Mailpit, RabbitMQ: auth flows, sessions/refresh reuse, password reset, rate limiting, health, domain events).
+- [x] Unit and integration tests (19 files, 113 tests: 12 unit files / 64 tests covering auth helpers, config, email/templates, outbox envelope/backoff/sanitizer, confirm-channel publisher and dispatcher lifecycle/fencing/retries; 7 integration files / 49 tests against real Postgres `auth_db_test`, Redis, Mailpit, RabbitMQ covering auth flows, sessions/refresh reuse, password reset, rate limiting, health, outbox repository claims/leases/fencing/cleanup, and end-to-end outbox delivery/outage recovery/503 regression).
 - [x] Build (`npm run build` passes, emits `dist/`).
 - [x] Lint (`npm run lint` passes with 0 errors).
 - [x] Typecheck (`npm run typecheck` passes strict TS including tests).
-- [x] Live service verification (container healthy; `/health` 200; `/health/ready` 200 with database/redis/rabbitmq `up`; migrator exited 0; 21/21 container workflow smoke checks passed previously; full test suite re-verified 79/79 on 2026-12-21).
+- [x] Live service verification (container healthy; `/health` 200; `/health/ready` 200 with database/redis/rabbitmq `up`; migrator exited 0; full test suite 113/113 verified on 2026-12-21; live outbox persistence/publication smoke verified after rebuild).
 
-**Verification performed:** 2026-12-21 — `npm run typecheck`, `npm run lint`, `npm test` (14 files, 79 tests passed), `npm run build`, live `/health/ready` 200; infrastructure isolation and services checked. No new commits were made for this tracker update.
+**Verification performed:** 2026-12-21 — `npm run typecheck`, `npm run lint`, `npm test` (19 files, 113 tests passed), `npm run build`, Prisma validate/generate, migrations applied to `auth_db` and `auth_db_test`, `docker compose config -q`, Docker image build, live `/health/ready` 200 and outbox persistence/publication check.
 
 ### Known outstanding improvements (not defects in the completed baseline)
 
-- [ ] Implement transactional outbox for reliable authentication event delivery.
-- [ ] Implement appropriate event retry and failure handling.
-- [ ] Document event delivery guarantees. *(Current README documents the best-effort limitation; full delivery-guarantee documentation for the reliable implementation remains.)*
+- [x] Implement transactional outbox for reliable authentication event delivery.
+- [x] Implement appropriate event retry and failure handling.
+- [x] Document event delivery guarantees (see `services/auth-service/README.md` §10; at-least-once, consumer deduplication by `eventId`, manual `FAILED` replay procedure).
 - [ ] Consider access-token revocation improvements if required by the final security design.
 - [ ] Add scheduled cleanup for expired authentication records if required.
 
@@ -312,16 +314,17 @@ Comment Service, Sharing Service. Branch naming and commit conventions: see
 
 ### A1. Authentication Reliability Improvements
 
-Branch: `feature/auth-event-reliability`
+Branch: `feature/auth-event-reliability` · **Status:** Complete (verified) · **Commit:** `feat(auth): implement transactional outbox`
+**Documentation:** [`services/auth-service/README.md`](services/auth-service/README.md) §8, §10, §13
 
-- [ ] Transactional outbox design.
-- [ ] Outbox database schema and migration.
-- [ ] Transactional event persistence.
-- [ ] Reliable event publisher.
-- [ ] Retry handling.
-- [ ] Duplicate event handling.
-- [ ] Outbox tests.
-- [ ] Documentation.
+- [x] Transactional outbox design (outbox table in `auth_db` as source of truth; same-transaction insert; background dispatcher in `auth-service`; claim/lease/fencing; confirm-channel publish; retry/backoff/quarantine; bounded cleanup; at-least-once with consumer deduplication).
+- [x] Outbox database schema and migration (`auth_outbox_events` with UUID `event_id` PK = envelope `eventId`, unique `sequence`, status enum, attempts, lease columns, payload JSONB, check constraints, partial claim/lease/cleanup indexes; additive migration applied to `auth_db` and `auth_db_test`).
+- [x] Transactional event persistence (registration, email verification, and password reset each enqueue their event inside the same Prisma transaction; post-commit lookups and direct publish calls removed; registration `503 EMAIL_DELIVERY_FAILED` still commits account + outbox row).
+- [x] Reliable event publisher (`FOR UPDATE SKIP LOCKED` sequence-ordered claims committed before broker I/O; sequential confirm-channel publishing; `PUBLISHED` only after broker confirm with matching `lock_token`; confirm timeout/close/reconnect/shutdown handled without unresolved promises).
+- [x] Retry handling (transient failures increment attempts with exponential backoff + jitter and sanitized `last_error`; permanent serialization/envelope failures and exhausted attempts marked `FAILED` immediately and retained; invalid rows never emitted; publisher outage leaves rows pending without consuming attempts).
+- [x] Duplicate event handling (stored `eventId`/`occurredAt` reused on every retry; explicit at-least-once contract and consumer deduplication by `eventId` documented; no exactly-once claim).
+- [x] Outbox tests (unit tests for envelope/backoff/sanitizer/publisher/dispatcher lifecycle/fencing/shutdown; PostgreSQL integration for atomic rollback/commit, claims, lease reclaim, concurrent `SKIP LOCKED`, fencing, cleanup; RabbitMQ integration for real publication, outage persistence then reconnect with stable id/timestamp, 503 regression, permanent reserved-event failure; shared test lifecycle stops dispatcher before truncation).
+- [x] Documentation (service README architecture/env/flows/schema/migration/event reliability/dedup/cleanup/manual replay/tests/limitations; root README summary; `.env.example`/`.env.test.example`/Compose outbox defaults; this tracker).
 
 ### A2. User/Profile Service
 
@@ -668,7 +671,7 @@ Implementation task lists also appear in the workstream sections above; both mus
 ### 2. Authentication Service
 
 - **Developer:** Mahlet
-- **Branch:** `feature/auth-service` (completed, merged as `6a81e8c`) · `feature/auth-event-reliability` (future)
+- **Branch:** `feature/auth-service` (completed, merged as `6a81e8c`) · `feature/auth-event-reliability` (completed: transactional outbox)
 - **Purpose:** Registration, email verification, login, JWT access tokens, opaque rotating refresh sessions, logout/logout-all, password reset, `/me`, and reliability of auth domain events.
 - **Dependencies:** `auth_db`, Redis (rate limiting), RabbitMQ (`auth.events`), Mailpit SMTP, shared JWT/security standards; User Service and others consume auth events/validate JWTs later.
 - **Implementation checklist:**
@@ -677,12 +680,12 @@ Implementation task lists also appear in the workstream sections above; both mus
   - [x] Email verification, resend, forgot/reset password, `/me`.
   - [x] Redis rate limiting, RabbitMQ publishing, Mailpit email, validation, security middleware, error handling, structured logging.
   - [x] Docker configuration, live service verification.
-  - [ ] Transactional outbox, reliable publisher, retry/duplicate handling (Workstream A1).
+  - [x] Transactional outbox, reliable publisher, retry/duplicate handling (Workstream A1).
 - **Database checklist:**
   - [x] `auth_db` schema/migration owned by `auth_service`; no cross-service FKs.
   - [x] Migrations applied in Compose via `auth-service-migrate`.
   - [x] Isolated `auth_db_test` setup for tests.
-  - [ ] Outbox table/schema/migration (planned A1).
+  - [x] Outbox table/schema/migration (`auth_outbox_events` added by additive migration; applied to both databases).
   - [ ] Scheduled cleanup of expired records if required (planned).
 - **API checklist:**
   - [x] `POST /api/v1/auth/register`, `/login`, `/refresh`, `/logout`, `/logout-all`, `/verify-email`, `/resend-verification`, `/forgot-password`, `/reset-password`; `GET /api/v1/auth/me`.
@@ -694,10 +697,10 @@ Implementation task lists also appear in the workstream sections above; both mus
   - [x] Helmet/CORS/body limit, Redis per-IP rate limiting, no-secret logging/redaction.
   - [ ] Final system-wide security review (shared; access-token revocation consideration tracked separately).
 - **Testing checklist:**
-  - [x] Unit tests (8 files/39 tests).
-  - [x] Integration tests (6 files/40 tests, real PostgreSQL/Redis/Mailpit/RabbitMQ).
+  - [x] Unit tests (12 files/64 tests, including outbox envelope/retry/publisher/dispatcher).
+  - [x] Integration tests (7 files/49 tests, real PostgreSQL/Redis/Mailpit/RabbitMQ, including outbox repository and end-to-end outbox delivery).
   - [x] Typecheck, lint, build verified.
-  - [ ] Outbox/reliability tests (planned A1).
+  - [x] Outbox/reliability tests (unit, PostgreSQL integration, RabbitMQ integration and regression coverage).
 - **Docker integration checklist:**
   - [x] Multi-stage Dockerfile (pinned Node, non-root), `.dockerignore`.
   - [x] Compose `auth-service-migrate` + `auth-service`, healthcheck, localhost-only port.
@@ -705,7 +708,7 @@ Implementation task lists also appear in the workstream sections above; both mus
 - **Documentation checklist:**
   - [x] `services/auth-service/README.md` (all endpoints, validation, examples, errors, schema, security, email, Redis, RabbitMQ, Docker, tests, limitations).
   - [x] Root README and `.env.example` updated.
-  - [ ] Outbox implementation and full event delivery guarantees documented (planned A1).
+  - [x] Outbox implementation and full event delivery guarantees documented (at-least-once semantics, consumer deduplication, retries/quarantine, cleanup, manual replay, limitations).
 - **Completion criteria:** Baseline complete and verified (see Section C). After A1, reliability work must also satisfy its own tests, documentation, and Docker/live verification before closing the `Authentication Reliability` tracker row.
 
 ### 3. User/Profile Service
@@ -1080,7 +1083,7 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 
 ### Unit Testing
 
-- [x] Authentication. *(8 unit files/39 tests passed; includes password, JWT, tokens, email, validators, authenticate middleware, config, templates.)*
+- [x] Authentication. *(12 unit files/64 tests passed; includes password, JWT, tokens, email, validators, authenticate middleware, config, templates, outbox envelope/backoff/sanitizer, confirm-channel publisher, dispatcher lifecycle/retries/fencing.)*
 - [ ] User/Profile.
 - [ ] Album.
 - [ ] Media.
@@ -1093,9 +1096,9 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 
 ### Integration Testing
 
-- [x] Database integration. *(Auth-service integration tests against real isolated `auth_db_test`; migrations verified.)*
+- [x] Database integration. *(Auth-service integration tests against real isolated `auth_db_test`; migrations verified; outbox atomic persistence/claims/leases/fencing/cleanup covered.)*
 - [x] Redis integration. *(Auth-service rate-limit tests exercise real Redis limiter, keys, 429 behavior.)*
-- [x] RabbitMQ integration. *(Auth-service event tests publish to real broker and consume via temporary queue; `auth.events` exchange verified.)*
+- [x] RabbitMQ integration. *(Auth-service event tests drive the real outbox dispatcher against the broker, consume via temporary queue, and verify persistent confirm-channel delivery, envelope/AMQP properties, outage persistence then reconnect with stable eventId/occurredAt, and `PUBLISHED` state; `auth.events` exchange verified.)*
 - [x] Mailpit integration. *(Auth-service tests verify real SMTP delivery, links/tokens, generic responses/no email cases.)*
 - [ ] MinIO integration.
 - [ ] Inter-service REST integration.
@@ -1222,9 +1225,14 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 
 ### Known limitations in completed work
 
-- **Authentication Service events are best-effort:** no transactional outbox; publish happens after
-  DB commit; crash/broker outage can lose events; lazy reconnect; possible duplicates; no retry/DLQ
-  topology yet. Tracked as A1.
+- **Authentication Service events are at-least-once, not exactly-once:** committed events are
+  durably persisted in `auth_outbox_events` and published via a confirm-channel dispatcher with
+  retries/backoff and fencing; duplicates with the same `eventId` can occur across crash/confirm
+  timeout windows, so consumers must deduplicate by `eventId` and tolerate out-of-order delivery.
+  Terminal `FAILED` rows (permanent envelope errors or exhausted attempts) are retained as a
+  quarantine and require manual inspection/replay documented in the service README; cleanup removes
+  only `PUBLISHED` rows older than the retention window. No RabbitMQ DLQ/consumer topology exists
+  yet.
 - **Access tokens are stateless until expiry:** logout/logout-all/reset revoke refresh sessions
   immediately, but already-issued access tokens remain valid until TTL expiry (default 15 min).
   Re-evaluate under the final security design.
@@ -1234,8 +1242,8 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 - **No scheduled cleanup** for expired auth sessions/tokens yet.
 - **No admin/account-status change endpoint** yet; `auth.user.account_status_changed` is reserved
   only and never emitted.
-- **Registration email failure:** account is created (unverified) and request returns
-  `503 EMAIL_DELIVERY_FAILED`; recoverable via resend; `auth.user.registered` is still published.
+- **Registration email failure:** account is created (unverified), `auth.user.registered` is
+  committed to the outbox, and request returns `503 EMAIL_DELIVERY_FAILED`; recoverable via resend.
 - **MinIO images:** uses pinned community images `alpine/minio:RELEASE.2025-10-15T17-29-55Z` and
   `bitnamilegacy/minio-client:2025.7.21-debian-12-r3` because official MinIO community image names
   were removed (documented in `docs/DOCKER_INFRASTRUCTURE.md`).
@@ -1252,10 +1260,10 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 2. **Service ports and contracts:** only auth-service uses host port 4001; remaining service
    ports, request/response contracts, pagination envelopes, and error details must be finalized
    before gateway/frontend integration.
-3. **Event catalog and delivery semantics:** auth events exist; full list of domain events,
-   payload versions, idempotency keys, retry/DLQ strategy, and reporting/notification consumers must
-   be agreed across both workstreams. Outbox design for auth (A1) may become a pattern for other
-   services.
+3. **Event catalog and delivery semantics:** auth events exist with a transactional outbox,
+   at-least-once delivery, stable `eventId`, retry/backoff, and manual `FAILED` replay; full list of
+   remaining domain events, payload versions, idempotency keys, and DLQ/consumer strategy must be
+   agreed across both workstreams. The auth outbox is the reference pattern for other services.
 4. **MinIO least-privilege access:** whether to provision dedicated MinIO users/policies per
    service/bucket prefix or use shared root credentials locally; decide before media/worker
    implementation.
@@ -1297,6 +1305,6 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
   and all frontend tasks are unchecked.
 - **Other microservices/worker:** All directories outside auth-service contain only `.gitkeep`;
   none are implemented and all tasks are unchecked.
-- **Git state:** Final branch is `develop`; `feature/auth-service` is retained; `develop` is ahead of
-  `origin/develop` by 2 unpushed commits (prior auth merge). No commits, merges, or pushes were made
-  during this tracker task. Only `PROGRESS.md` was created.
+- **Git state:** Branch `feature/auth-event-reliability` implements A1 (transactional outbox). It is
+  not merged into `develop`, `main`, or pushed. Other services remain placeholders. `docs.zip` (if
+  present locally) is pre-existing untracked and untouched.

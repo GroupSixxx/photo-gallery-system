@@ -147,9 +147,11 @@ the internal ports: `postgres:5432`, `redis:6379`, `rabbitmq:5672`, `minio:9000`
   `auth_db`. Provides registration, email verification, login, JWT access tokens, rotating opaque
   refresh tokens with reuse detection, logout / logout-all, forgot/reset password, `/me`, and
   liveness/readiness health checks. Uses Redis for per-IP rate limiting, Mailpit for verification
-  and reset emails, and publishes RabbitMQ domain events (`auth.user.registered`,
-  `auth.user.email_verified`, `auth.user.password_reset`). A one-shot `auth-service-migrate`
-  container applies Prisma migrations before the service starts. See
+  and reset emails, and a transactional outbox (`auth_outbox_events`) with a background
+  confirm-channel dispatcher for reliable at-least-once RabbitMQ delivery of domain events
+  (`auth.user.registered`, `auth.user.email_verified`, `auth.user.password_reset`), including
+  retries, failure quarantine, and bounded cleanup of old published rows. A one-shot
+  `auth-service-migrate` container applies Prisma migrations before the service starts. See
   [`services/auth-service/README.md`](services/auth-service/README.md).
 
 ### Database initialization behavior
@@ -282,8 +284,10 @@ scaffolded in later steps following
 
 - `services/auth-service/` implements the full authentication lifecycle with strict TypeScript,
   layered architecture (routes → middleware → controllers → services → repositories), Prisma schema
-  + initial migration for `auth_db`, Redis rate limiting, Mailpit email templates, and RabbitMQ
-  domain-event publishing.
+  + migrations for `auth_db` (baseline tables plus the `auth_outbox_events` transactional outbox),
+  Redis rate limiting, Mailpit email templates, and reliable RabbitMQ domain-event delivery via a
+  background outbox dispatcher (confirm channel, retries with backoff, permanent-failure quarantine,
+  bounded retention cleanup, graceful shutdown).
 - Dockerfile (multi-stage, pinned Node 24.24.0, unprivileged runtime) integrated into
   `docker-compose.yml` as `auth-service-migrate` and `auth-service`, published on
   `127.0.0.1:4001` only; no Nginx routing yet.
@@ -301,10 +305,11 @@ Not yet implemented:
   infrastructure health endpoint works; the auth service is reachable directly on localhost.
 - RabbitMQ consumers/queues for auth events and MinIO service-specific credentials/policies beyond
   the private `photo-gallery` bucket are not configured yet.
-- Authentication Service limitations (documented in its README): no transactional outbox (events are
-  best-effort after commit), stateless access tokens remain valid until TTL expiry after logout,
-  only the immediately previous refresh token is tracked for reuse detection, and rate limiting is
-  per-IP only.
+- Authentication Service limitations (documented in its README): event delivery is at-least-once,
+  not exactly-once (retries reuse the same `eventId`, so consumers must deduplicate by `eventId`);
+  terminal `FAILED` outbox rows require manual inspection/replay; stateless access tokens remain
+  valid until TTL expiry after logout; only the immediately previous refresh token is tracked for
+  reuse detection; rate limiting is per-IP only.
 
 ## Documentation
 
