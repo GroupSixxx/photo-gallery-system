@@ -1,0 +1,118 @@
+// Photo Gallery System — Media Service database schema.
+//
+// Owned exclusively by `media-service` in the `media_db` logical database.
+// Stores metadata, object keys, variant descriptors, idempotent callback records,
+// and the transactional outbox ONLY. Binary image data lives in MinIO.
+// No cross-service foreign keys: `owner_id` and nullable historical
+// `origin_album_id` are stored by value. Authoritative album membership and
+// ordering live exclusively in `album-service` (`album_db`).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MediaStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum ProcessingOutcome {
+  COMPLETED
+  FAILED
+}
+
+enum OutboxEventStatus {
+  PENDING
+  PROCESSING
+  PUBLISHED
+  FAILED
+}
+
+model MediaItem {
+  id                  String      @id @default(uuid()) @db.Uuid
+  ownerId             String      @map("owner_id") @db.Uuid
+  /// Optional historical upload context only — NOT authoritative album membership.
+  originAlbumId       String?     @map("origin_album_id") @db.Uuid
+  /// Sanitized display filename metadata only; never used in object keys.
+  originalFilename    String      @map("original_filename") @db.VarChar(255)
+  mimeType            String      @map("mime_type") @db.VarChar(64)
+  sizeBytes           Int         @map("size_bytes")
+  width               Int
+  height              Int
+  checksumSha256      String      @map("checksum_sha256") @db.Char(64)
+  originalObjectKey   String      @unique @map("original_object_key") @db.VarChar(512)
+  status              MediaStatus @default(PENDING)
+  processingRequestId String?     @unique @map("processing_request_id") @db.Uuid
+  errorCode           String?     @map("error_code") @db.VarChar(64)
+  processedAt         DateTime?   @map("processed_at") @db.Timestamptz(6)
+  deletedAt           DateTime?   @map("deleted_at") @db.Timestamptz(6)
+  createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  variants  MediaVariant[]
+  callbacks MediaProcessingCallback[]
+
+  @@index([ownerId, deletedAt, createdAt(sort: Desc)], map: "idx_media_items_owner_active_created")
+  @@index([status], map: "idx_media_items_status")
+  @@map("media_items")
+}
+
+model MediaVariant {
+  id        String   @id @default(uuid()) @db.Uuid
+  mediaId   String   @map("media_id") @db.Uuid
+  variant   String   @db.VarChar(32)
+  objectKey String   @unique @map("object_key") @db.VarChar(512)
+  mimeType  String   @map("mime_type") @db.VarChar(64)
+  width     Int
+  height    Int
+  sizeBytes Int      @map("size_bytes")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  mediaItem MediaItem @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@unique([mediaId, variant], map: "uq_media_variants_media_variant")
+  @@map("media_variants")
+}
+
+/// Idempotency ledger for authenticated Worker -> Media processing callbacks.
+model MediaProcessingCallback {
+  processingRequestId String            @id @map("processing_request_id") @db.Uuid
+  mediaId             String            @map("media_id") @db.Uuid
+  outcome             ProcessingOutcome
+  receivedAt          DateTime          @default(now()) @map("received_at") @db.Timestamptz(6)
+
+  mediaItem MediaItem @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@index([mediaId], map: "idx_media_processing_callbacks_media_id")
+  @@map("media_processing_callbacks")
+}
+
+/// Transactional outbox for `media.events` domain events.
+/// Written in the same PostgreSQL transaction as business state changes.
+model MediaOutboxEvent {
+  eventId       String            @id @map("event_id") @db.Uuid
+  sequence      BigInt            @unique @default(autoincrement())
+  eventType     String            @map("event_type") @db.VarChar(128)
+  eventVersion  Int               @default(1) @map("event_version")
+  correlationId String?           @map("correlation_id") @db.VarChar(128)
+  occurredAt    DateTime          @map("occurred_at") @db.Timestamptz(6)
+  payload       Json
+  status        OutboxEventStatus @default(PENDING)
+  attemptCount  Int               @default(0) @map("attempt_count")
+  nextAttemptAt DateTime          @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedBy      String?           @map("locked_by") @db.VarChar(128)
+  lockToken     String?           @map("lock_token") @db.Uuid
+  lockedUntil   DateTime?         @map("locked_until") @db.Timestamptz(6)
+  lastError     String?           @map("last_error")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  publishedAt   DateTime?         @map("published_at") @db.Timestamptz(6)
+
+  @@map("media_outbox_events")
+}
