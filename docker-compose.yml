@@ -2,7 +2,7 @@
 #
 # This file orchestrates the supporting infrastructure:
 #   PostgreSQL, Redis, RabbitMQ, MinIO, Mailpit, Nginx,
-# plus implemented application services (currently only the Authentication Service).
+# plus implemented application services (Authentication Service and User/Profile Service).
 # Other microservices and the frontend are intentionally NOT defined here yet.
 #
 # Usage:
@@ -306,6 +306,75 @@ services:
         - node
         - -e
         - "fetch('http://127.0.0.1:4001/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # One-shot Prisma migration runner for the User/Profile Service.
+  # It waits for PostgreSQL to be healthy, applies pending migrations to user_db
+  # and exits; user-service only starts after this succeeds.
+  user-service-migrate:
+    build:
+      context: ./services/user-service
+      dockerfile: Dockerfile
+      target: migrator
+    image: photo-gallery/user-service-migrator:0.1.0
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${USER_DB_USER:?USER_DB_USER must be set in .env}:${USER_DB_PASSWORD:?USER_DB_PASSWORD must be set in .env}@postgres:5432/${USER_DB_NAME:?USER_DB_NAME must be set in .env}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # User/Profile Service — owns and only accesses user_db.
+  # Part 1 has no RabbitMQ consumer/credentials and is not exposed through Nginx.
+  user-service:
+    build:
+      context: ./services/user-service
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-gallery/user-service:0.1.0
+    restart: unless-stopped
+    depends_on:
+      user-service-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4002"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      DATABASE_URL: postgresql://${USER_DB_USER:?USER_DB_USER must be set in .env}:${USER_DB_PASSWORD:?USER_DB_PASSWORD must be set in .env}@postgres:5432/${USER_DB_NAME:?USER_DB_NAME must be set in .env}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_ISSUER: ${JWT_ISSUER:-photo-gallery-auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-photo-gallery-api}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      USER_SERVICE_REDIS_KEY_PREFIX: ${USER_SERVICE_REDIS_KEY_PREFIX:-user-service}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
+      RATE_LIMIT_READ_MAX: ${RATE_LIMIT_READ_MAX:-120}
+      RATE_LIMIT_WRITE_MAX: ${RATE_LIMIT_WRITE_MAX:-30}
+    ports:
+      - "127.0.0.1:${USER_SERVICE_HOST_PORT:?USER_SERVICE_HOST_PORT must be set in .env}:4002"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4002/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
       interval: 10s
       timeout: 5s
       retries: 6
