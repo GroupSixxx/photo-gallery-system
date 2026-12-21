@@ -1,0 +1,14 @@
+# Keep the build context small and never bake local secrets into the image.
+node_modules
+dist
+coverage
+tests
+*.log
+.env
+.env.*
+!.env.test.example
+.git
+.gitignore
+eslint.config.mjs
+vitest.config.mts
+README.md

@@ -1,0 +1,35 @@
+/**
+ * Domain events published by the Authentication Service.
+ *
+ * Event names use the `auth.<entity>.<action>` convention and are also used as
+ * RabbitMQ routing keys on the `auth.events` topic exchange. Payloads contain
+ * only identifiers and non-sensitive attributes; tokens and password hashes are
+ * never published.
+ */
+export const AUTH_EVENT_TYPES = {
+  USER_REGISTERED: 'auth.user.registered',
+  EMAIL_VERIFIED: 'auth.user.email_verified',
+  PASSWORD_RESET: 'auth.user.password_reset',
+  // Reserved for a future admin/account-management flow; no endpoint emits it yet.
+  ACCOUNT_STATUS_CHANGED: 'auth.user.account_status_changed',
+} as const;
+
+export type AuthEventType = (typeof AUTH_EVENT_TYPES)[keyof typeof AUTH_EVENT_TYPES];
+
+export interface UserRegisteredPayload {
+  userId: string;
+  email: string;
+  registeredAt: string;
+}
+
+export interface EmailVerifiedPayload {
+  userId: string;
+  email: string;
+  verifiedAt: string;
+}
+
+export interface PasswordResetCompletedPayload {
+  userId: string;
+  email: string;
+  resetAt: string;
+}
