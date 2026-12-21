@@ -1,8 +1,9 @@
-# Photo Gallery System — local infrastructure stack (Phase 4, Step 2)
+# Photo Gallery System — local infrastructure stack
 #
-# This file orchestrates ONLY the supporting infrastructure:
-#   PostgreSQL, Redis, RabbitMQ, MinIO, Mailpit, Nginx.
-# Application microservices and the frontend are intentionally NOT defined here yet.
+# This file orchestrates the supporting infrastructure:
+#   PostgreSQL, Redis, RabbitMQ, MinIO, Mailpit, Nginx,
+# plus implemented application services (currently only the Authentication Service).
+# Other microservices and the frontend are intentionally NOT defined here yet.
 #
 # Usage:
 #   cp .env.example .env    # then fill in strong local credentials
@@ -210,6 +211,97 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # One-shot Prisma migration runner for the Authentication Service.
+  # It waits for PostgreSQL to be healthy, applies pending migrations to auth_db
+  # and exits; auth-service only starts after this succeeds.
+  auth-service-migrate:
+    build:
+      context: ./services/auth-service
+      dockerfile: Dockerfile
+      target: migrator
+    image: photo-gallery/auth-service-migrator:0.1.0
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${AUTH_DB_USER:?AUTH_DB_USER must be set in .env}:${AUTH_DB_PASSWORD:?AUTH_DB_PASSWORD must be set in .env}@postgres:5432/${AUTH_DB_NAME:?AUTH_DB_NAME must be set in .env}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # Authentication Service — owns and only accesses auth_db.
+  # Connects to the existing infrastructure containers over gallery_net.
+  auth-service:
+    build:
+      context: ./services/auth-service
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-gallery/auth-service:0.1.0
+    restart: unless-stopped
+    depends_on:
+      auth-service-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4001"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Trust X-Forwarded-* only when explicitly enabled; otherwise clients could
+      # spoof X-Forwarded-For to bypass IP-based rate limits.
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      DATABASE_URL: postgresql://${AUTH_DB_USER:?AUTH_DB_USER must be set in .env}:${AUTH_DB_PASSWORD:?AUTH_DB_PASSWORD must be set in .env}@postgres:5432/${AUTH_DB_NAME:?AUTH_DB_NAME must be set in .env}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_ISSUER: ${JWT_ISSUER:-photo-gallery-auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-photo-gallery-api}
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-2592000}
+      BCRYPT_SALT_ROUNDS: ${BCRYPT_SALT_ROUNDS:-12}
+      EMAIL_VERIFICATION_TOKEN_TTL_SECONDS: ${EMAIL_VERIFICATION_TOKEN_TTL_SECONDS:-86400}
+      PASSWORD_RESET_TOKEN_TTL_SECONDS: ${PASSWORD_RESET_TOKEN_TTL_SECONDS:-3600}
+      # Container-internal service hostnames differ from the host-side values in .env.
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_SECURE: "false"
+      EMAIL_FROM: ${EMAIL_FROM:?EMAIL_FROM must be set in .env}
+      APP_BASE_URL: ${APP_BASE_URL:?APP_BASE_URL must be set in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-auth-service}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set in .env}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in .env}@rabbitmq:5672
+      RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-auth.events}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
+      RATE_LIMIT_REGISTER_MAX: ${RATE_LIMIT_REGISTER_MAX:-5}
+      RATE_LIMIT_LOGIN_MAX: ${RATE_LIMIT_LOGIN_MAX:-10}
+      RATE_LIMIT_REFRESH_MAX: ${RATE_LIMIT_REFRESH_MAX:-30}
+      RATE_LIMIT_PASSWORD_RESET_MAX: ${RATE_LIMIT_PASSWORD_RESET_MAX:-5}
+      RATE_LIMIT_VERIFICATION_MAX: ${RATE_LIMIT_VERIFICATION_MAX:-10}
+    ports:
+      - "127.0.0.1:${AUTH_SERVICE_HOST_PORT:?AUTH_SERVICE_HOST_PORT must be set in .env}:4001"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4001/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
     networks:
       - gallery_net
     logging: *default-logging

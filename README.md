@@ -84,21 +84,23 @@ Browser (React SPA)
 | Nginx | Reverse proxy in front of the frontend and API Gateway, serving the SPA and API on one origin. |
 | Docker Compose | Orchestrates every service, database, and dependency on the developer machine. |
 
-## Local infrastructure (Docker Compose)
+## Local stack (Docker Compose)
 
-The infrastructure stack is defined in `docker-compose.yml` (Compose project
-`photo-gallery-infra`) and runs entirely on the local machine. Only infrastructure is started
-here — **no application microservice or frontend is implemented yet**. See
-[`docs/DOCKER_INFRASTRUCTURE.md`](docs/DOCKER_INFRASTRUCTURE.md) for the full reference,
-initialization details, and troubleshooting.
+The stack is defined in `docker-compose.yml` (Compose project `photo-gallery-infra`) and runs
+entirely on the local machine. It contains the supporting infrastructure plus the implemented
+**Authentication Service** (`services/auth-service`). No other application microservice, worker,
+frontend, or Nginx API routing is implemented yet. See
+[`docs/DOCKER_INFRASTRUCTURE.md`](docs/DOCKER_INFRASTRUCTURE.md) for the infrastructure reference,
+initialization details, and troubleshooting, and
+[`services/auth-service/README.md`](services/auth-service/README.md) for the authentication API.
 
 ### Quick start
 
 ```bash
-cp .env.example .env          # then replace every placeholder with unique local passwords
-docker compose up -d          # start PostgreSQL, Redis, RabbitMQ, MinIO, Mailpit, Nginx
+cp .env.example .env          # then replace every placeholder (including JWT_SECRET) with local values
+docker compose up -d          # start infra + auth-service-migrate (exits after migrations) + auth-service
 docker compose ps             # check health (long-running services should be "healthy")
-docker compose logs -f        # follow logs; or: docker compose logs -f postgres
+docker compose logs -f        # follow logs; or: docker compose logs -f auth-service
 ```
 
 No real `.env` is stored in Git: `.env` is ignored and `.env.example` is the shared template kept
@@ -120,6 +122,7 @@ use (5432, 6379, 80); change any `*_HOST_PORT` in `.env` if needed.
 | MinIO console | <http://localhost:9001> | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` |
 | Mailpit SMTP | `127.0.0.1:1025` | none (plain SMTP; accepts any auth) |
 | Mailpit web UI | <http://localhost:8025> | none |
+| Auth Service API | <http://127.0.0.1:4001> (`AUTH_SERVICE_HOST_PORT`) | none for `/health` and public auth endpoints; Bearer JWT for protected endpoints |
 
 Inside the Docker network `photo-gallery-internal`, containers reach each other by service name on
 the internal ports: `postgres:5432`, `redis:6379`, `rabbitmq:5672`, `minio:9000`,
@@ -140,6 +143,14 @@ the internal ports: `postgres:5432`, `redis:6379`, `rabbitmq:5672`, `minio:9000`
 - **Nginx** — infrastructure gateway with only a `GET /healthz` endpoint. Application routes and
   upstreams are documented placeholders and are not active yet; other paths return a `503` JSON
   explaining that services are not configured.
+- **Authentication Service** — Express 5 + strict TypeScript + Prisma 6 service owning only
+  `auth_db`. Provides registration, email verification, login, JWT access tokens, rotating opaque
+  refresh tokens with reuse detection, logout / logout-all, forgot/reset password, `/me`, and
+  liveness/readiness health checks. Uses Redis for per-IP rate limiting, Mailpit for verification
+  and reset emails, and publishes RabbitMQ domain events (`auth.user.registered`,
+  `auth.user.email_verified`, `auth.user.password_reset`). A one-shot `auth-service-migrate`
+  container applies Prisma migrations before the service starts. See
+  [`services/auth-service/README.md`](services/auth-service/README.md).
 
 ### Database initialization behavior
 
@@ -235,8 +246,9 @@ photo-gallery-system/
 | `infrastructure/` | Initialization scripts and configuration mounted into local containers (database bootstrap, Nginx config, RabbitMQ definitions, MinIO setup). |
 | `docs/` | Development standards and design documentation. |
 
-Service directories are intentionally empty placeholders at this stage. Each service will be
-scaffolded in its own later step following the structure defined in
+`services/auth-service/` is implemented (see its [README](services/auth-service/README.md)); the
+other service directories, workers, and `client/` remain placeholders at this stage and will be
+scaffolded in later steps following
 [`docs/DEVELOPMENT_STANDARDS.md`](docs/DEVELOPMENT_STANDARDS.md).
 
 ## Data and storage decisions
@@ -266,19 +278,39 @@ scaffolded in its own later step following the structure defined in
 - Nginx infrastructure health endpoint (`GET /healthz`).
 - Documentation in `README.md` and `docs/DOCKER_INFRASTRUCTURE.md`.
 
+**Authentication Service — Complete:**
+
+- `services/auth-service/` implements the full authentication lifecycle with strict TypeScript,
+  layered architecture (routes → middleware → controllers → services → repositories), Prisma schema
+  + initial migration for `auth_db`, Redis rate limiting, Mailpit email templates, and RabbitMQ
+  domain-event publishing.
+- Dockerfile (multi-stage, pinned Node 24.24.0, unprivileged runtime) integrated into
+  `docker-compose.yml` as `auth-service-migrate` and `auth-service`, published on
+  `127.0.0.1:4001` only; no Nginx routing yet.
+- Unit and integration tests against isolated `auth_db_test` and real local PostgreSQL, Redis,
+  Mailpit, and RabbitMQ.
+- Full API reference, security design, schema, and known limitations in
+  [`services/auth-service/README.md`](services/auth-service/README.md).
+
 Not yet implemented:
 
-- No microservice, worker, or frontend application code exists yet; those directories are still
-  placeholders and are not part of `docker-compose.yml`.
-- No Express apps, Prisma schemas/migrations, or frontend scaffolding have been created.
-- No application dependencies are installed.
+- Other microservices (`api-gateway`, `user-service`, `album-service`, `media-service`,
+  `comment-service`, `sharing-service`, `notification-service`, `reporting-service`), workers, and
+  the React frontend are still placeholders and are not part of `docker-compose.yml`.
 - Nginx has **no** API routes, authentication, or upstream services configured yet — only the
-  infrastructure health endpoint works.
-- RabbitMQ queues/exchanges and MinIO service-specific credentials/policies beyond the private
-  `photo-gallery` bucket are not configured yet.
+  infrastructure health endpoint works; the auth service is reachable directly on localhost.
+- RabbitMQ consumers/queues for auth events and MinIO service-specific credentials/policies beyond
+  the private `photo-gallery` bucket are not configured yet.
+- Authentication Service limitations (documented in its README): no transactional outbox (events are
+  best-effort after commit), stateless access tokens remain valid until TTL expiry after logout,
+  only the immediately previous refresh token is tracked for reuse detection, and rate limiting is
+  per-IP only.
 
 ## Documentation
 
+- [`services/auth-service/README.md`](services/auth-service/README.md) — Authentication Service
+  endpoints, examples, validation, security, schema/migrations, email, Redis, RabbitMQ events,
+  Docker, tests, and limitations.
 - [`docs/DEVELOPMENT_STANDARDS.md`](docs/DEVELOPMENT_STANDARDS.md) — naming conventions, service
   structure, and development rules.
 - [`docs/DOCKER_INFRASTRUCTURE.md`](docs/DOCKER_INFRASTRUCTURE.md) — infrastructure services,
