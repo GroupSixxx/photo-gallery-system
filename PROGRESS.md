@@ -1,0 +1,1302 @@
+# Photo Gallery System — Project Progress Tracker
+
+> **Single source of truth for project completion.** Every task marked `[x]` must be backed by
+> verification in the repository (code, configuration, documentation, running services, or test
+> output). Unfinished work stays `[ ]`. Update this file in the same pull/merge cycle as the work it
+> describes, recording the branch, commit, and verification performed.
+
+**Last verified:** 2026-12-21
+**Repository snapshot verified at:** branch `develop`, commit `6a81e8c` (merge of
+`feature/auth-service`), `feature/auth-service` at `c796843`, `main` at `d75e99f`.
+**Legend:** `[x]` verified complete · `[ ]` not complete / not verified.
+
+---
+
+## Project Overview
+
+The Photo Gallery System is a self-hosted photo gallery built as a set of small, independently
+deployable microservices. Users can register and verify accounts, maintain profiles, create albums,
+upload photos, comment on photos/albums, and share albums or individual photos with other users or
+via expiring public links. Images are stored in local object storage (MinIO) and processed in the
+background with Sharp into thumbnails/display variants.
+
+The entire system runs **locally with Docker Compose**. There is no production/cloud deployment
+target and no dependency on Supabase, Cloudinary, hosted databases, hosted object storage, hosted
+messaging, or external email providers.
+
+### Intended architecture and technology stack
+
+| Layer | Technology | Current repository evidence |
+| --- | --- | --- |
+| Frontend | React, TypeScript, Vite, Tailwind CSS | `client/` contains only `.gitkeep` placeholders — **not started** |
+| Backend | Node.js, Express.js, TypeScript | Authentication Service implemented (Express 5, TypeScript 5.9, Node ≥20.19) |
+| Databases | PostgreSQL, Prisma ORM | PostgreSQL 17.4 container with 8 databases/roles; Prisma 6 + migration in auth-service |
+| Authentication | JWT, bcrypt | HS256 JWT access tokens + `bcryptjs` in auth-service |
+| Object Storage | MinIO | MinIO container + private `photo-gallery` bucket running; no service integration yet |
+| Image Processing | Sharp | Not implemented (`workers/image-processing-worker/` placeholder only) |
+| Messaging | RabbitMQ | RabbitMQ 4.0.5 container running; auth-service publishes `auth.events` topic events |
+| Background Jobs | Redis, BullMQ | Redis 7.4.2 configured for BullMQ (`noeviction`, AOF); no BullMQ queues/workers yet |
+| API Gateway | Nginx (and/or `api-gateway` service — see unresolved decisions) | Nginx infrastructure container with `/healthz` only; no `/api` routing; `services/api-gateway/` is a placeholder |
+| Email Testing | Mailpit | Mailpit container running; auth-service sends verification/reset email to it |
+| Infrastructure | Docker, Docker Compose | `docker-compose.yml` with infra + auth-service + auth migrator, project `photo-gallery-infra` |
+| Local-only constraint | No hosted services | Verified: no Supabase/Cloudinary/hosted endpoints in repo; all infrastructure is local containers |
+
+### Microservices and data ownership
+
+| # | Component | Directory | Owned PostgreSQL database / role | Assigned owner | Status |
+| --- | --- | --- | --- | --- | --- |
+| 1 | API Gateway | `services/api-gateway/` | None (stateless; Nginx + future gateway config) | Meaza (Workstream B) | Not started |
+| 2 | Authentication Service | `services/auth-service/` | `auth_db` / `auth_service` | Mahlet (Workstream A) | Complete (verified); reliability improvements pending |
+| 3 | User/Profile Service | `services/user-service/` | `user_db` / `user_service` | Mahlet (Workstream A) | Not started |
+| 4 | Album Service | `services/album-service/` | `album_db` / `album_service` | Mahlet (Workstream A) | Not started |
+| 5 | Media Service | `services/media-service/` | `media_db` / `media_service` | Meaza (Workstream B) | Not started |
+| 6 | Image Processing Worker | `workers/image-processing-worker/` | None (uses Redis/BullMQ + MinIO; no own database) | Meaza (Workstream B) | Not started |
+| 7 | Comment Service | `services/comment-service/` | `comment_db` / `comment_service` | Mahlet (Workstream A) | Not started |
+| 8 | Sharing Service | `services/sharing-service/` | `sharing_db` / `sharing_service` | Mahlet (Workstream A) | Not started |
+| 9 | Notification Service | `services/notification-service/` | `notification_db` / `notification_service` | Meaza (Workstream B) | Not started |
+| 10 | Reporting Service | `services/reporting-service/` | `reporting_db` / `reporting_service` | Meaza (Workstream B) | Not started |
+
+**Architecture rules (apply to every component):**
+
+- Each data-owning service owns exactly one logical database and uses only its dedicated role.
+- **No cross-service database access** and **no cross-service foreign keys**; references across
+  boundaries are stored as IDs and resolved via REST or RabbitMQ events.
+- **REST** is used for synchronous communication; the browser reaches the backend only through the
+  API Gateway/Nginx.
+- **RabbitMQ** carries asynchronous domain events; consumers must be idempotent and tolerate
+  redelivery.
+- **Redis/BullMQ** carries background jobs where appropriate (image processing, scheduled cleanup,
+  etc.).
+- **MinIO** stores image binaries; PostgreSQL stores metadata and MinIO object keys only.
+- Services follow the layered layout and rules in [`docs/DEVELOPMENT_STANDARDS.md`](docs/DEVELOPMENT_STANDARDS.md).
+
+---
+
+## Developers
+
+| Developer | Workstream | Owned backend components | Owned feature branches |
+| --- | --- | --- | --- |
+| **Mahlet** | Workstream A | Authentication reliability (outbox/retry), User/Profile Service, Album Service, Comment Service, Sharing Service | `feature/auth-event-reliability`, `feature/user-service`, `feature/album-service`, `feature/comment-service`, `feature/sharing-service` |
+| **Meaza** | Workstream B | Media Service, Image Processing Worker, Notification Service, Reporting Service, API Gateway | `feature/media-service`, `feature/image-processing-worker`, `feature/notification-service`, `feature/reporting-service`, `feature/api-gateway` |
+
+- **Frontend implementation** is assigned later according to workload; current backend ownership
+  stays as above. Owner in this tracker: **To be agreed** (not started).
+- **Shared responsibilities:** infrastructure, root documentation, environment configuration,
+  system integration, security review, final testing, final documentation. Changes to shared files
+  must be coordinated (see [Git collaboration rules](#git-collaboration-rules)).
+
+---
+
+## Overall Progress Summary
+
+| Component | Owner | Status |
+| --- | --- | --- |
+| Project Foundation | Shared | **In progress** — architecture, tech selection, repository/Git, directory structure, development standards, root README verified; formal requirements and functional/non-functional requirements documents are not present |
+| Infrastructure | Shared | **Core complete (verified)** — Compose stack, network, volumes, health checks, local-only ports, PostgreSQL 8 DBs/roles/isolation, Redis, RabbitMQ, MinIO private bucket, Mailpit, Nginx `/healthz` all verified; full RabbitMQ queue topology and service-specific MinIO credentials/policies pending |
+| Authentication Service | Mahlet | **Complete (verified)** — implementation, schema/migration, REST API, security controls, Mailpit email, Redis rate limiting, RabbitMQ publishing, Docker integration, documentation, and 79/79 tests passing |
+| Authentication Reliability | Mahlet | **Not started** — transactional outbox, retry/failure handling, delivery guarantees, cleanup |
+| User/Profile Service | Mahlet | **Not started** *(placeholder only)* |
+| Album Service | Mahlet | **Not started** *(placeholder only)* |
+| Comment Service | Mahlet | **Not started** *(placeholder only)* |
+| Sharing Service | Mahlet | **Not started** *(placeholder only)* |
+| Media Service | Meaza | **Not started** *(placeholder only)* |
+| Image Processing Worker | Meaza | **Not started** *(placeholder only)* |
+| Notification Service | Meaza | **Not started** *(placeholder only)* |
+| Reporting Service | Meaza | **Not started** *(placeholder only)* |
+| API Gateway | Meaza | **Not started** — only Nginx infrastructure health endpoint exists; no API routing; `services/api-gateway/` placeholder only |
+| Frontend | To be agreed | **Not started** — `client/` contains only placeholder `.gitkeep` files |
+| System Integration | Shared | **Not started** — auth-service event publisher verified in isolation, but no cross-service integrations exist yet |
+| Security Review | Shared | **Not started at system level** — auth-service baseline and infrastructure isolation verified; full-system review blocked on remaining services/frontend |
+| Final Testing | Shared | **Not started** — auth-service suite passing (79/79); full-system E2E, coverage review, and complete quality gates pending |
+| Final Documentation | Shared | **In progress** — root README, development standards, Docker infrastructure guide, and auth-service README exist; cross-service API/event/deployment/demo documentation pending |
+
+---
+
+## Repository Verification Snapshot (2026-12-21)
+
+Evidence inspected before updating this file:
+
+- **Git:** current branch `develop`; local branches `main` (`d75e99f`), `develop` (`6a81e8c`),
+  `feature/auth-service` (`c796843`); `develop` is ahead of `origin/develop` by 2 commits
+  (`c796843`, `6a81e8c`) and has not been pushed. Working tree was clean before `PROGRESS.md` was
+  added.
+- **Commit history:** `d75e99f Initial commit` → `3b963b9 chore: establish project structure and
+  local infrastructure` → `c796843 feat(auth): implement authentication service` → `6a81e8c Merge
+  branch 'feature/auth-service' into develop`.
+- **Directories:** `docs/` has `DEVELOPMENT_STANDARDS.md` and `DOCKER_INFRASTRUCTURE.md`;
+  `infrastructure/` has postgres init script, redis config, rabbitmq config, nginx config, MinIO
+  placeholder; `services/` has implemented `auth-service` and `.gitkeep`-only placeholders for
+  `api-gateway`, `user-service`, `album-service`, `media-service`, `comment-service`,
+  `sharing-service`, `notification-service`, `reporting-service`; `workers/image-processing-worker/`
+  has only `.gitkeep`; `client/src/` and `client/public/` have only `.gitkeep` files.
+- **Running Compose stack (`photo-gallery-infra`):** `postgres`, `redis`, `rabbitmq`, `minio`,
+  `mailpit`, `nginx`, `auth-service` all `Up (healthy)`; `auth-service-migrate` and `minio-init`
+  `Exited (0)`.
+- **Live checks:** `GET http://127.0.0.1:4001/health/ready` → 200
+  `{"status":"ready","checks":{"database":"up","redis":"up","rabbitmq":"up"}}`;
+  `GET http://localhost:8080/healthz` → 200 Nginx infrastructure health;
+  `http://localhost:9000/minio/health/live` → 200; `http://localhost:8025/livez` → 200.
+- **PostgreSQL:** all eight databases exist with owners matching their service roles; attempting to
+  connect as `auth_service` to `user_db` fails with `permission denied for database "user_db"`
+  (isolation verified). `auth_db` contains `_prisma_migrations`, `users`, `auth_sessions`,
+  `email_verification_tokens`, `password_reset_tokens`.
+- **RabbitMQ:** only application user `photo_gallery` (administrator) exists (no `guest`);
+  exchanges `auth.events` (topic) and `auth.events.test` (topic) exist; no durable queues declared yet
+  (event integration tests use a temporary exclusive queue).
+- **MinIO:** init logs show bucket `photo-gallery` created with private access;
+  `infrastructure/minio/` itself has no custom files (`.gitkeep` only).
+- **Auth service verification re-run:** `npm run typecheck` pass, `npm run lint` pass, `npm test`
+  → **14 test files, 79/79 tests passed** (8 unit files / 39 tests, 6 integration files / 40 tests),
+  `npm run build` pass.
+- **No frontend implementation:** no `package.json`, Vite config, React source, Tailwind config, or
+  frontend tests exist under `client/`.
+
+---
+
+## A. Project Foundation
+
+| Task | Status | Evidence / Notes |
+| --- | --- | --- |
+| Requirements gathering | `[ ]` | System scope is described narratively in `README.md`, but no formal requirements-gathering artifact exists. |
+| Functional requirements documentation | `[ ]` | `README.md` describes user capabilities and planned services, but there is no dedicated functional requirements document/specification. |
+| Non-functional requirements documentation | `[ ]` | `docs/DEVELOPMENT_STANDARDS.md` and `README.md` contain security/local-first/testing expectations, but there is no consolidated NFR document. |
+| System architecture design | `[x]` | `README.md` "Architecture" section with diagram, service boundaries, communication and data rules; `docs/DEVELOPMENT_STANDARDS.md`. |
+| Microservice responsibility definition | `[x]` | `README.md` "Planned microservices" table; `docs/DOCKER_INFRASTRUCTURE.md` database ownership table; service/worker directories scaffolded. |
+| Technology selection | `[x]` | `README.md` "Technology stack" table; `docker-compose.yml` pinned infrastructure images; auth-service pinned dependencies. |
+| Initial repository creation | `[x]` | Git repository with `README.md`, `.gitignore`, `.env.example`, `client/`, `services/`, `workers/`, `infrastructure/`, `docs/`. |
+| Git initialization | `[x]` | Git history present (`d75e99f` initial commit, subsequent commits); `.gitignore` excludes secrets/build artifacts. |
+| Main and develop branch setup | `[x]` | Local `main` (`d75e99f`) and `develop` (`6a81e8c`) branches plus remote-tracking `origin/main`, `origin/develop` exist; `feature/auth-service` retained. |
+| Initial project directory structure | `[x]` | All service/worker/client/infrastructure/docs directories exist (verified listing). |
+| Development standards documentation | `[x]` | `docs/DEVELOPMENT_STANDARDS.md` (naming, service structure, development rules, DB naming, API conventions). |
+| Root README documentation | `[x]` | `README.md` documents system overview, architecture, tech stack, planned services, local stack, auth-service status, repository layout, data decisions, documentation links. |
+
+---
+
+## B. Infrastructure
+
+### Docker
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| Docker Compose configuration | `[x]` | `docker-compose.yml` (project `photo-gallery-infra`) defines `postgres`, `redis`, `rabbitmq`, `minio`, `minio-init`, `mailpit`, `nginx`, `auth-service-migrate`, `auth-service`; `docker compose config --quiet` passes. |
+| Docker networking | `[x]` | Shared bridge network `gallery_net` named `photo-gallery-internal`; all services attached; internal hostnames documented (`postgres:5432`, `redis:6379`, `rabbitmq:5672`, `minio:9000`, `mailpit:1025`, `nginx:80`). |
+| Persistent volumes | `[x]` | Named volumes `postgres_data`, `redis_data`, `rabbitmq_data`, `minio_data`, `mailpit_data` mounted and documented in `docs/DOCKER_INFRASTRUCTURE.md`. |
+| Health checks | `[x]` | Healthchecks defined in Compose for `postgres`, `redis`, `rabbitmq`, `minio`, `mailpit`, `nginx`, and `auth-service`; observed healthy containers. |
+| Service configuration | `[x]` | Infrastructure plus implemented auth-service configured with pinned images, restart policies, JSON log rotation, resource-relevant settings. |
+| Local-only port bindings | `[x]` | Every published port uses `127.0.0.1:` prefix (PG 5436, Redis 6380, RabbitMQ 5672/15672, MinIO 9000/9001, Mailpit 1025/8025, Nginx 8080, auth-service 4001). |
+
+### PostgreSQL
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| PostgreSQL container | `[x]` | `postgres:17.4-alpine` service running healthy; persistent `postgres_data` volume. |
+| Eight logical databases | `[x]` | Verified via `pg_database`: `auth_db`, `user_db`, `album_db`, `media_db`, `comment_db`, `sharing_db`, `notification_db`, `reporting_db` with matching owners. |
+| Eight service-specific database roles | `[x]` | Established by `infrastructure/postgres/init/01-create-service-databases.sh`; owners verified (`auth_service`, `user_service`, `album_service`, `media_service`, `comment_service`, `sharing_service`, `notification_service`, `reporting_service`). |
+| Database permission isolation | `[x]` | Init script revokes PUBLIC access and grants only to owning role; verified `auth_service` cannot connect to `user_db` (`permission denied for database "user_db"`). |
+| Database connectivity verification | `[x]` | Auth-service runtime connects with `auth_service@auth_db`; migrations applied; readiness reports `database: up`; host-port TCP connectivity verified. |
+
+### Redis
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| Redis container | `[x]` | `redis:7.4.2-alpine` running healthy; `redis_data` volume mounted at `/data`. |
+| Authentication | `[x]` | `--requirepass` supplied from `REDIS_PASSWORD` env at container start; auth-service connects authenticated and uses Redis for rate limiting. |
+| Persistence configuration | `[x]` | `infrastructure/redis/redis.conf`: `appendonly yes`, `appendfsync everysec`, `dir /data`, `save 60 1000`. |
+| BullMQ compatibility | `[x]` | `maxmemory-policy noeviction` set (required by BullMQ); Redis image pinned. *Note: no BullMQ queues/workers implemented yet.* |
+
+### RabbitMQ
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| RabbitMQ container | `[x]` | `rabbitmq:4.0.5-management-alpine` running healthy; hostname `rabbitmq` fixed; `rabbitmq_data` volume. |
+| Management interface | `[x]` | Management listener `15672` published at `127.0.0.1:15672`; `rabbitmq.conf` configures AMQP 5672 + management 15672. |
+| Authentication configuration | `[x]` | Application user from `RABBITMQ_USER`/`RABBITMQ_PASSWORD`; verified only `photo_gallery` (administrator) exists — default `guest` user removed. |
+| Exchange configuration | `[ ]` | Partially complete: `auth.events` durable topic exchange (and test exchange `auth.events.test`) exist and are declared by auth-service; exchanges for remaining domains/services are not defined yet. |
+| Queue configuration | `[ ]` | No durable service queues declared yet (verified no queues via `rabbitmqctl list_queues`); notification/reporting/retry/DLQ topology pending. |
+
+### MinIO
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| MinIO container | `[x]` | `alpine/minio:RELEASE.2025-10-15T17-29-55Z` running healthy; data persisted in `minio_data` at `/home/minio/data`; API live check 200. |
+| Console | `[x]` | Console port `9001` published at `127.0.0.1:9001`; `MINIO_BROWSER=on`; documented in README/Docker guide. |
+| API access | `[x]` | S3 API port `9000` published at `127.0.0.1:9000`; `/minio/health/live` returns 200. |
+| Private storage bucket | `[x]` | `minio-init` logs confirm bucket `photo-gallery` created and access set to `private`; bucket survives restarts in volume. |
+| Bucket configuration | `[x]` | Idempotent `minio-init` entrypoint sets alias, creates `--ignore-existing` bucket, and `mc anonymous set none`; re-runnable. *Service-specific MinIO users/policies not created yet (tracked under security/future decisions).* |
+
+### Mailpit
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| SMTP configuration | `[x]` | `axllent/mailpit:v1.21.7` SMTP on `127.0.0.1:1025` / internal `mailpit:1025`; `MP_SMTP_AUTH_ACCEPT_ANY=1`, `MP_SMTP_AUTH_ALLOW_INSECURE=1` for local dev; persistent `mailpit_data`. |
+| Web interface | `[x]` | UI/API on `127.0.0.1:8025` / `http://localhost:8025`; `/livez` returns 200; container healthy. |
+| Local email verification | `[x]` | Auth-service sends verification/reset emails to Mailpit; verified delivery/link extraction in integration tests and live container smoke verification. |
+
+### Nginx
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| Initial gateway configuration | `[x]` | `nginx:1.27.4-alpine` with `infrastructure/nginx/conf.d/default.conf` mounted read-only, `server_tokens off`, host port 8080 → 80 localhost-only, container healthy. |
+| Health endpoint | `[x]` | `GET /healthz` returns 200 `{"status":"ok","component":"nginx","role":"infrastructure-gateway"}`; used by container healthcheck. |
+| Reverse proxy preparation | `[x]` | Commented upstream/`/api/` placeholder blocks and documented example upstreams for future services exist in `default.conf`; all other paths intentionally return 503 JSON until API Gateway routing is implemented. |
+
+---
+
+## C. Authentication Service — Mahlet
+
+**Owner:** Mahlet · **Status:** Complete (verified) · **Service branch:** `feature/auth-service` ·
+**Commit:** `c796843 feat(auth): implement authentication service` · **Merged into `develop`:** `6a81e8c` (non-fast-forward)
+**Database:** `auth_db` (role `auth_service`) · **Port:** container `4001`, host `127.0.0.1:4001` (`AUTH_SERVICE_HOST_PORT`)
+**Documentation:** [`services/auth-service/README.md`](services/auth-service/README.md)
+
+### Implementation checklist
+
+- [x] Service structure (layered `config/controllers/services/repositories/routes/middleware/validators/events/utils/templates/types/lib`, `app.ts`, `server.ts`).
+- [x] Express and TypeScript configuration (Express 5.3, TypeScript 5.9 strict with `noUncheckedIndexedAccess`/`noUnused*`, build config, ESLint flat config).
+- [x] Prisma schema (`users`, `auth_sessions`, `email_verification_tokens`, `password_reset_tokens`; no cross-service FKs).
+- [x] Database migration (`prisma/migrations/20261221120000_init/migration.sql`, applied to `auth_db` and `auth_db_test`; Compose migrator reports no pending migrations).
+- [x] User registration (`POST /api/v1/auth/register`, email normalization, bcrypt hash, unverified account, verification email, `auth.user.registered` event).
+- [x] User login (`POST /api/v1/auth/login`, generic `INVALID_CREDENTIALS`, blocks unverified/inactive, creates session + tokens).
+- [x] JWT access tokens (HS256, issuer/audience/type/expiry validation, 15 min default TTL, no sensitive claims).
+- [x] Refresh token generation and rotation (opaque random 48 bytes, SHA-256 hash storage only, atomic rotation, previous-token reuse detection revokes session, absolute expiry).
+- [x] Logout (`POST /api/v1/auth/logout`, revokes current session, idempotent, 204).
+- [x] Logout all sessions (`POST /api/v1/auth/logout-all`, revokes all user sessions, 204).
+- [x] Email verification (`POST /api/v1/auth/verify-email`, single-use/expiring token, marks verified, `auth.user.email_verified` event).
+- [x] Resend verification email (`POST /api/v1/auth/resend-verification`, generic 202, new token invalidates old unused token).
+- [x] Forgot password (`POST /api/v1/auth/forgot-password`, generic 202, hashed single-use reset token, Mailpit email).
+- [x] Reset password (`POST /api/v1/auth/reset-password`, single-use/expiring token, updates hash, revokes all sessions transactionally, `auth.user.password_reset` event).
+- [x] Authenticated user endpoint (`GET /api/v1/auth/me`).
+- [x] Redis rate limiting (per-IP fixed-window via `express-rate-limit` + `rate-limit-redis`; separate counters per endpoint; 429 `RATE_LIMITED`; fail-closed store errors).
+- [x] RabbitMQ event publishing (durable `auth.events` topic exchange, confirm channel, persistent JSON messages; registered/email_verified/password_reset; reserved `auth.user.account_status_changed` constant only).
+- [x] Mailpit email integration (Nodemailer SMTP, separate HTML/text templates for verification and reset, expiry text, encoded/escaped links).
+- [x] Input validation (zod strict schemas, email/password rules, unknown fields rejected, 16 KB JSON body limit, malformed JSON handled cleanly).
+- [x] Security middleware (Helmet, CORS allow-list, `x-powered-by` disabled, request IDs, `TRUST_PROXY` opt-in, body size limit, server timeouts).
+- [x] Error handling (centralized error handler with stable error codes/envelope, no stack traces/internal details to clients, JSON 404).
+- [x] Logging (structured JSON logs, sensitive-key redaction, request metadata only, no bodies/tokens/passwords/secrets; verified via secret scan with 0 matches).
+- [x] Docker configuration (`Dockerfile` multi-stage base/deps/build/migrator/runtime, pinned `node:24.24.0-bookworm-slim`, non-root `node` user, `.dockerignore`, Compose `auth-service-migrate` + `auth-service`, healthcheck on `/health/ready`, localhost-only port).
+- [x] Unit tests (8 files, 39 tests: password, JWT, tokens, email normalization, validators, authenticate middleware, config validation, email templates).
+- [x] Integration tests (6 files, 40 tests against real Postgres `auth_db_test`, Redis, Mailpit, RabbitMQ: auth flows, sessions/refresh reuse, password reset, rate limiting, health, domain events).
+- [x] Build (`npm run build` passes, emits `dist/`).
+- [x] Lint (`npm run lint` passes with 0 errors).
+- [x] Typecheck (`npm run typecheck` passes strict TS including tests).
+- [x] Live service verification (container healthy; `/health` 200; `/health/ready` 200 with database/redis/rabbitmq `up`; migrator exited 0; 21/21 container workflow smoke checks passed previously; full test suite re-verified 79/79 on 2026-12-21).
+
+**Verification performed:** 2026-12-21 — `npm run typecheck`, `npm run lint`, `npm test` (14 files, 79 tests passed), `npm run build`, live `/health/ready` 200; infrastructure isolation and services checked. No new commits were made for this tracker update.
+
+### Known outstanding improvements (not defects in the completed baseline)
+
+- [ ] Implement transactional outbox for reliable authentication event delivery.
+- [ ] Implement appropriate event retry and failure handling.
+- [ ] Document event delivery guarantees. *(Current README documents the best-effort limitation; full delivery-guarantee documentation for the reliable implementation remains.)*
+- [ ] Consider access-token revocation improvements if required by the final security design.
+- [ ] Add scheduled cleanup for expired authentication records if required.
+
+### Authentication Service completion criteria (already met; re-verify after reliability work)
+
+Implementation, schema/migration, REST API, security controls, tests, Docker integration, live
+verification, and service documentation are complete and merged into `develop`. The service is
+considered complete for its baseline scope; reliability improvements above are tracked separately as
+`A1` in Workstream A and remain unchecked.
+
+---
+
+# Remaining Implementation Workstreams
+
+No work below is implemented yet in the repository; all tasks remain `[ ]` until verified.
+
+## 4. WORKSTREAM A — MAHLET
+
+Mahlet owns: Authentication reliability improvements, User/Profile Service, Album Service,
+Comment Service, Sharing Service. Branch naming and commit conventions: see
+[Git collaboration rules](#git-collaboration-rules).
+
+### A1. Authentication Reliability Improvements
+
+Branch: `feature/auth-event-reliability`
+
+- [ ] Transactional outbox design.
+- [ ] Outbox database schema and migration.
+- [ ] Transactional event persistence.
+- [ ] Reliable event publisher.
+- [ ] Retry handling.
+- [ ] Duplicate event handling.
+- [ ] Outbox tests.
+- [ ] Documentation.
+
+### A2. User/Profile Service
+
+Branch: `feature/user-service`
+
+- [ ] Service setup.
+- [ ] Database schema and migration.
+- [ ] Authentication event integration.
+- [ ] User profile creation.
+- [ ] Profile retrieval.
+- [ ] Profile updates.
+- [ ] Profile deletion or deactivation where required.
+- [ ] Authorization.
+- [ ] REST API endpoints.
+- [ ] Validation.
+- [ ] Error handling.
+- [ ] Unit tests.
+- [ ] Integration tests.
+- [ ] Docker integration.
+- [ ] Documentation.
+
+### A3. Album Service
+
+Branch: `feature/album-service`
+
+- [ ] Service setup.
+- [ ] Database schema and migration.
+- [ ] Album creation.
+- [ ] Album listing.
+- [ ] Album retrieval.
+- [ ] Album updates.
+- [ ] Album deletion.
+- [ ] Album ownership.
+- [ ] Album access authorization.
+- [ ] REST API endpoints.
+- [ ] Validation.
+- [ ] Error handling.
+- [ ] Unit tests.
+- [ ] Integration tests.
+- [ ] Docker integration.
+- [ ] Documentation.
+
+### A4. Comment Service
+
+Branch: `feature/comment-service`
+
+- [ ] Service setup.
+- [ ] Database schema and migration.
+- [ ] Create comments.
+- [ ] Retrieve comments.
+- [ ] Update comments.
+- [ ] Delete comments.
+- [ ] Comment ownership.
+- [ ] Authorization.
+- [ ] REST API endpoints.
+- [ ] Validation.
+- [ ] Error handling.
+- [ ] Unit tests.
+- [ ] Integration tests.
+- [ ] Docker integration.
+- [ ] Documentation.
+
+### A5. Sharing Service
+
+Branch: `feature/sharing-service`
+
+- [ ] Service setup.
+- [ ] Database schema and migration.
+- [ ] Sharing permissions.
+- [ ] Album sharing.
+- [ ] Media sharing.
+- [ ] Public and private access.
+- [ ] Share links where required.
+- [ ] Permission validation.
+- [ ] REST API endpoints.
+- [ ] Validation.
+- [ ] Error handling.
+- [ ] Unit tests.
+- [ ] Integration tests.
+- [ ] Docker integration.
+- [ ] Documentation.
+
+---
+
+## 4. WORKSTREAM B — MEAZA
+
+Meaza owns: Media Service, Image Processing Worker, Notification Service, Reporting Service, API
+Gateway. Branch naming and commit conventions: see
+[Git collaboration rules](#git-collaboration-rules).
+
+### B1. Media Service
+
+Branch: `feature/media-service`
+
+- [ ] Service setup.
+- [ ] Database schema and migration.
+- [ ] Image upload.
+- [ ] Image metadata.
+- [ ] MinIO integration.
+- [ ] Image retrieval.
+- [ ] Image deletion.
+- [ ] File validation.
+- [ ] File size restrictions.
+- [ ] Authentication integration.
+- [ ] Authorization.
+- [ ] RabbitMQ event publishing.
+- [ ] REST API endpoints.
+- [ ] Validation.
+- [ ] Error handling.
+- [ ] Unit tests.
+- [ ] Integration tests.
+- [ ] Docker integration.
+- [ ] Documentation.
+
+### B2. Image Processing Worker
+
+Branch: `feature/image-processing-worker`
+
+- [ ] Worker setup.
+- [ ] RabbitMQ integration.
+- [ ] Redis/BullMQ integration where appropriate.
+- [ ] Sharp integration.
+- [ ] Image resizing.
+- [ ] Thumbnail generation.
+- [ ] Image optimization.
+- [ ] Image format validation.
+- [ ] Processed image storage.
+- [ ] MinIO integration.
+- [ ] Retry handling.
+- [ ] Failure handling.
+- [ ] Duplicate-job handling.
+- [ ] Unit tests.
+- [ ] Integration tests.
+- [ ] Docker integration.
+- [ ] Documentation.
+
+### B3. Notification Service
+
+Branch: `feature/notification-service`
+
+- [ ] Service setup.
+- [ ] Database schema and migration.
+- [ ] RabbitMQ consumers.
+- [ ] Domain event handling.
+- [ ] Email notifications.
+- [ ] Mailpit integration.
+- [ ] Notification history.
+- [ ] Notification status.
+- [ ] Retry handling.
+- [ ] Failure handling.
+- [ ] Unit tests.
+- [ ] Integration tests.
+- [ ] Docker integration.
+- [ ] Documentation.
+
+### B4. Reporting Service
+
+Branch: `feature/reporting-service`
+
+- [ ] Service setup.
+- [ ] Database schema and migration.
+- [ ] Event consumption.
+- [ ] Statistics collection.
+- [ ] Reporting data processing.
+- [ ] Reporting endpoints.
+- [ ] Data aggregation.
+- [ ] Duplicate event handling.
+- [ ] Retry handling.
+- [ ] Unit tests.
+- [ ] Integration tests.
+- [ ] Docker integration.
+- [ ] Documentation.
+
+### B5. API Gateway
+
+Branch: `feature/api-gateway`
+
+- [ ] Nginx gateway configuration.
+- [ ] Authentication routing.
+- [ ] User service routing.
+- [ ] Album service routing.
+- [ ] Media service routing.
+- [ ] Comment service routing.
+- [ ] Sharing service routing.
+- [ ] Notification service routing where applicable.
+- [ ] Reporting service routing.
+- [ ] Request size limits.
+- [ ] Timeouts.
+- [ ] Request ID propagation.
+- [ ] CORS coordination.
+- [ ] Health checks.
+- [ ] Gateway integration tests.
+- [ ] Documentation.
+
+> Rule: **Do not route requests to services that are not yet implemented and operational.**
+> Currently only the Authentication Service is implemented; no API routing exists yet (only the
+> infrastructure `/healthz` endpoint is active).
+
+---
+
+## 5. Frontend Development — Entire Project
+
+**Owner:** To be agreed later according to workload · **Status:** Not started
+**Current state:** `client/src/` and `client/public/` contain only `.gitkeep` files. No React/Vite/
+TypeScript/Tailwind configuration, components, API client, or tests exist.
+
+### A. Frontend Foundation
+
+- [ ] React project setup.
+- [ ] TypeScript configuration.
+- [ ] Vite configuration.
+- [ ] Tailwind CSS configuration.
+- [ ] Folder structure.
+- [ ] Routing.
+- [ ] Shared layouts.
+- [ ] Design system.
+- [ ] Reusable components.
+- [ ] API client.
+- [ ] Environment configuration.
+- [ ] Error handling.
+- [ ] Loading states.
+
+### B. Authentication UI
+
+- [ ] Registration page.
+- [ ] Login page.
+- [ ] Email verification page.
+- [ ] Forgot password page.
+- [ ] Reset password page.
+- [ ] Authentication state management.
+- [ ] Protected routes.
+- [ ] Logout.
+
+### C. User/Profile UI
+
+- [ ] User profile page.
+- [ ] Profile editing.
+- [ ] Account settings.
+- [ ] Profile image display.
+
+### D. Album UI
+
+- [ ] Album listing.
+- [ ] Album creation.
+- [ ] Album details.
+- [ ] Album editing.
+- [ ] Album deletion.
+- [ ] Album navigation.
+
+### E. Media Gallery UI
+
+- [ ] Image upload.
+- [ ] Upload progress.
+- [ ] Image gallery.
+- [ ] Image details.
+- [ ] Image viewer.
+- [ ] Thumbnail display.
+- [ ] Image deletion.
+- [ ] Pagination or infinite scrolling.
+
+### F. Comments UI
+
+- [ ] Comment listing.
+- [ ] Create comment.
+- [ ] Edit comment.
+- [ ] Delete comment.
+
+### G. Sharing UI
+
+- [ ] Share album.
+- [ ] Manage sharing permissions.
+- [ ] Public share access.
+- [ ] Shared album view.
+
+### H. Notifications UI
+
+- [ ] Notification list.
+- [ ] Notification status.
+- [ ] Mark as read.
+- [ ] Notification updates.
+
+### I. Reporting UI
+
+- [ ] Reporting dashboard.
+- [ ] Statistics.
+- [ ] Usage information.
+- [ ] Appropriate charts and summaries.
+
+### J. Frontend Quality
+
+- [ ] Responsive design.
+- [ ] Accessibility.
+- [ ] Form validation.
+- [ ] Error states.
+- [ ] Empty states.
+- [ ] Loading states.
+- [ ] Frontend tests.
+- [ ] Build verification.
+- [ ] API integration tests where appropriate.
+
+---
+
+## Detailed Service Specifications
+
+This section gives each component its own owner, purpose, dependencies, and completion criteria.
+Implementation task lists also appear in the workstream sections above; both must be updated together.
+
+### 1. API Gateway
+
+- **Developer:** Meaza (Workstream B)
+- **Branch:** `feature/api-gateway`
+- **Purpose:** Single public entry point for the SPA: Nginx gateway/reverse proxy, routing to backend services, JWT verification/coordination, request-ID propagation, request size limits, timeouts, CORS coordination, health checks, response normalization.
+- **Dependencies:** Nginx infrastructure (`infrastructure/nginx/conf.d/default.conf`), implemented and operational backend services (currently only Authentication Service is implemented — do not route to unimplemented services), auth-service JWT contract, frontend origin/CORS decisions.
+- **Implementation checklist:**
+  - [ ] Service/gateway setup for `services/api-gateway/` (scope decision needed — see unresolved decisions).
+  - [ ] Nginx gateway configuration and routing activation.
+  - [ ] Request ID propagation.
+  - [ ] CORS coordination.
+  - [ ] Upgrade from `/healthz` infrastructure placeholder to real health checks.
+  - [ ] Gateway integration tests.
+- **Database checklist:**
+  - [x] No database required (stateless gateway; ownership table documented).
+- **API checklist:**
+  - [ ] Authentication routing (`/api/v1/auth/...`).
+  - [ ] User, Album, Media, Comment, Sharing, Reporting, and applicable Notification service routing.
+  - [ ] Request size limits, timeouts, upstream error handling.
+- **Security checklist:**
+  - [ ] Gateway JWT validation policy.
+  - [ ] Rate-limit/proxy headers/CORS/security headers review.
+  - [ ] No secrets in Nginx/gateway config; secret injection via environment.
+- **Testing checklist:**
+  - [ ] Unit tests (if gateway service logic exists).
+  - [ ] Gateway integration tests.
+  - [ ] Health check verification.
+- **Docker integration checklist:**
+  - [ ] Compose service wiring coordinated with shared `docker-compose.yml`.
+  - [ ] Localhost-only port; healthcheck.
+- **Documentation checklist:**
+  - [ ] Service/gateway README with routes, upstreams, errors, examples.
+  - [ ] Environment variables in `.env.example` (if any).
+  - [ ] Update root README and infrastructure guide.
+- **Completion criteria:** Gateway/routing implemented and verified only for operational services; request limits/timeouts/request-id/CORS/health checks verified; tests and docs complete; merged into `develop` after review.
+
+### 2. Authentication Service
+
+- **Developer:** Mahlet
+- **Branch:** `feature/auth-service` (completed, merged as `6a81e8c`) · `feature/auth-event-reliability` (future)
+- **Purpose:** Registration, email verification, login, JWT access tokens, opaque rotating refresh sessions, logout/logout-all, password reset, `/me`, and reliability of auth domain events.
+- **Dependencies:** `auth_db`, Redis (rate limiting), RabbitMQ (`auth.events`), Mailpit SMTP, shared JWT/security standards; User Service and others consume auth events/validate JWTs later.
+- **Implementation checklist:**
+  - [x] Service structure, Express/TypeScript config, Prisma schema/migration.
+  - [x] Registration, login, JWT, refresh rotation/reuse detection, logout, logout-all.
+  - [x] Email verification, resend, forgot/reset password, `/me`.
+  - [x] Redis rate limiting, RabbitMQ publishing, Mailpit email, validation, security middleware, error handling, structured logging.
+  - [x] Docker configuration, live service verification.
+  - [ ] Transactional outbox, reliable publisher, retry/duplicate handling (Workstream A1).
+- **Database checklist:**
+  - [x] `auth_db` schema/migration owned by `auth_service`; no cross-service FKs.
+  - [x] Migrations applied in Compose via `auth-service-migrate`.
+  - [x] Isolated `auth_db_test` setup for tests.
+  - [ ] Outbox table/schema/migration (planned A1).
+  - [ ] Scheduled cleanup of expired records if required (planned).
+- **API checklist:**
+  - [x] `POST /api/v1/auth/register`, `/login`, `/refresh`, `/logout`, `/logout-all`, `/verify-email`, `/resend-verification`, `/forgot-password`, `/reset-password`; `GET /api/v1/auth/me`.
+  - [x] `GET /health`, `GET /health/ready`.
+  - [x] Validation, stable error envelope/codes, documented in `services/auth-service/README.md`.
+- **Security checklist:**
+  - [x] bcrypt password hashing, opaque hashed tokens, JWT claims/issuer/audience/expiry validation.
+  - [x] Enumeration-protected generic responses, strict validation, centralized safe errors.
+  - [x] Helmet/CORS/body limit, Redis per-IP rate limiting, no-secret logging/redaction.
+  - [ ] Final system-wide security review (shared; access-token revocation consideration tracked separately).
+- **Testing checklist:**
+  - [x] Unit tests (8 files/39 tests).
+  - [x] Integration tests (6 files/40 tests, real PostgreSQL/Redis/Mailpit/RabbitMQ).
+  - [x] Typecheck, lint, build verified.
+  - [ ] Outbox/reliability tests (planned A1).
+- **Docker integration checklist:**
+  - [x] Multi-stage Dockerfile (pinned Node, non-root), `.dockerignore`.
+  - [x] Compose `auth-service-migrate` + `auth-service`, healthcheck, localhost-only port.
+  - [x] Container built, started healthy, migrations applied, readiness verified.
+- **Documentation checklist:**
+  - [x] `services/auth-service/README.md` (all endpoints, validation, examples, errors, schema, security, email, Redis, RabbitMQ, Docker, tests, limitations).
+  - [x] Root README and `.env.example` updated.
+  - [ ] Outbox implementation and full event delivery guarantees documented (planned A1).
+- **Completion criteria:** Baseline complete and verified (see Section C). After A1, reliability work must also satisfy its own tests, documentation, and Docker/live verification before closing the `Authentication Reliability` tracker row.
+
+### 3. User/Profile Service
+
+- **Developer:** Mahlet (Workstream A)
+- **Branch:** `feature/user-service`
+- **Purpose:** Own user profiles, display names, avatars/profile images, and account preferences; create profile records in response to authentication events or authenticated requests; expose profile REST APIs.
+- **Dependencies:** `user_db`, auth-service events (`auth.user.registered`, `auth.user.email_verified`, etc.) and/or authenticated REST calls, JWT auth contract, API Gateway routing (later), shared RabbitMQ consumer conventions.
+- **Implementation checklist:**
+  - [ ] Service setup (Express/TS strict/layered structure).
+  - [ ] Authentication event integration.
+  - [ ] User profile creation.
+  - [ ] Profile retrieval.
+  - [ ] Profile updates.
+  - [ ] Profile deletion or deactivation where required.
+  - [ ] Authorization.
+  - [ ] Validation, error handling.
+- **Database checklist:**
+  - [ ] Prisma schema and migration owned by `user_service` in `user_db`.
+  - [ ] No cross-service DB access/foreign keys; references to auth users stored by ID.
+  - [ ] Isolated test database and test cleanup strategy.
+- **API checklist:**
+  - [ ] REST API endpoints for profile retrieval/update/deactivation under `/api/v1/...`.
+  - [ ] Consistent validation/error envelope/list envelope conventions.
+- **Security checklist:**
+  - [ ] JWT authentication/authorization (user can only modify own profile).
+  - [ ] Input validation and safe error responses.
+  - [ ] Rate limiting/CORS/headers per service standard.
+  - [ ] No secrets in logs; environment validation.
+- **Testing checklist:**
+  - [ ] Unit tests.
+  - [ ] Integration tests (real `user_db`, Mailpit/RabbitMQ where relevant).
+  - [ ] Typecheck, lint, build.
+- **Docker integration checklist:**
+  - [ ] Multi-stage Dockerfile (non-root).
+  - [ ] Compose service + migrator + healthcheck (coordinate shared compose changes).
+  - [ ] Localhost-only/host port and env variables documented/coordinated.
+- **Documentation checklist:**
+  - [ ] `services/user-service/README.md` (endpoints, validation, examples, events, env, tests).
+  - [ ] Event contracts and `.env.example`/root README updates coordinated.
+- **Completion criteria:** Profile lifecycle implemented and authorized; `user_db` migration applied; unit + integration tests, typecheck/lint/build pass; container healthy in Compose; API/events/env docs updated; auth-to-user event integration verified; merged to `develop`.
+
+### 4. Album Service
+
+- **Developer:** Mahlet (Workstream A)
+- **Branch:** `feature/album-service`
+- **Purpose:** Own albums, album metadata, ordering/membership of items within albums, and album-level access rules/ownership.
+- **Dependencies:** `album_db`, auth/JWT validation, User Service references (IDs via API/events), Media Service references for album items (IDs via API/events), Sharing Service permissions, API Gateway routing (later).
+- **Implementation checklist:**
+  - [ ] Service setup.
+  - [ ] Album creation, listing, retrieval, updates, deletion.
+  - [ ] Album ownership.
+  - [ ] Album access authorization.
+  - [ ] Validation, error handling.
+- **Database checklist:**
+  - [ ] Prisma schema and migration owned by `album_service` in `album_db`.
+  - [ ] No cross-service DB access/foreign keys; owner/user/media references by value.
+  - [ ] Isolated test database/migrations.
+- **API checklist:**
+  - [ ] REST endpoints for album CRUD/list and item ordering/membership as designed.
+  - [ ] Consistent envelopes/status codes/validation/errors.
+- **Security checklist:**
+  - [ ] JWT authentication and owner/access authorization checks.
+  - [ ] Input validation, safe error handling, no secret logging.
+  - [ ] Service-appropriate rate limits/CORS/headers.
+- **Testing checklist:**
+  - [ ] Unit tests.
+  - [ ] Integration tests (real `album_db`, RabbitMQ/REST dependencies where applicable).
+  - [ ] Typecheck, lint, build.
+- **Docker integration checklist:**
+  - [ ] Dockerfile (non-root, multi-stage).
+  - [ ] Compose service + migrator + healthcheck (coordinate shared compose).
+- **Documentation checklist:**
+  - [ ] `services/album-service/README.md` + root/env docs updates (coordinated).
+  - [ ] Document ownership/access rules and integration events.
+- **Completion criteria:** Album lifecycle and authorization complete; `album_db` migration applied; tests/typecheck/lint/build pass; container healthy; access rules verified against sharing/comments/media integrations; docs updated; merged to `develop`.
+
+### 5. Media Service
+
+- **Developer:** Meaza (Workstream B)
+- **Branch:** `feature/media-service`
+- **Purpose:** Photo upload intake, media metadata, MinIO object storage integration, retrieval/deletion, processing job requests, and media events.
+- **Dependencies:** `media_db`, MinIO (`photo-gallery` bucket; service-specific credentials/policies TBD), auth/JWT validation, Album Service references (IDs), RabbitMQ event bus for processing/notifications/reporting, image-processing worker, API Gateway (later).
+- **Implementation checklist:**
+  - [ ] Service setup.
+  - [ ] Image upload and metadata handling.
+  - [ ] MinIO integration (originals/object keys, path-style config, region/bucket env).
+  - [ ] Image retrieval and deletion.
+  - [ ] File validation (MIME/content/format, not extension only) and file size restrictions.
+  - [ ] Authentication integration and authorization.
+  - [ ] RabbitMQ event publishing.
+  - [ ] Validation, error handling.
+- **Database checklist:**
+  - [ ] Prisma schema and migration owned by `media_service` in `media_db` (metadata + object keys only, no binaries).
+  - [ ] No cross-service DB access/foreign keys; owner/album references by ID.
+  - [ ] Isolated test database/migrations.
+- **API checklist:**
+  - [ ] REST endpoints for upload, metadata/listing, retrieval, deletion (and processing status as designed).
+  - [ ] Upload size limits, status/error envelopes.
+- **Security checklist:**
+  - [ ] JWT auth + ownership/authorization.
+  - [ ] Upload security: MIME/magic-byte validation, size caps, filename/object-key sanitization, no path traversal, safe content disposition.
+  - [ ] MinIO private bucket/least-privilege credentials; no public bucket access.
+  - [ ] Validation/safe errors/no-secret logging.
+- **Testing checklist:**
+  - [ ] Unit tests (validation, service rules).
+  - [ ] Integration tests (real `media_db`, MinIO, RabbitMQ; upload/retrieve/delete and invalid files).
+  - [ ] Typecheck, lint, build.
+- **Docker integration checklist:**
+  - [ ] Dockerfile (non-root, multi-stage).
+  - [ ] Compose service + migrator + healthcheck + MinIO env (coordinate shared compose).
+- **Documentation checklist:**
+  - [ ] `services/media-service/README.md` (endpoints, upload constraints, env, MinIO config, events).
+  - [ ] `.env.example`/root README update coordinated; document MinIO credential approach.
+- **Completion criteria:** Upload/retrieval/deletion verified with MinIO and metadata stored in `media_db`; upload security tested; events published; tests/typecheck/lint/build pass; container healthy in Compose; docs updated; merged to `develop`.
+
+### 6. Image Processing Worker
+
+- **Developer:** Meaza (Workstream B)
+- **Branch:** `feature/image-processing-worker`
+- **Purpose:** Background processor consuming image-processing work (via RabbitMQ events and/or BullMQ jobs) and using Sharp to generate thumbnails/display variants, optimize images, store derivatives in MinIO, and report completion/failure.
+- **Dependencies:** Redis + BullMQ (Redis configured `noeviction`), RabbitMQ, MinIO, Sharp, Media Service contracts/status updates, `workers/image-processing-worker/` directory (placeholder only).
+- **Implementation checklist:**
+  - [ ] Worker setup.
+  - [ ] RabbitMQ integration.
+  - [ ] Redis/BullMQ integration where appropriate.
+  - [ ] Sharp integration, resizing, thumbnail generation, optimization, format validation.
+  - [ ] Processed image storage in MinIO.
+  - [ ] Retry handling, failure handling, duplicate-job handling.
+- **Database checklist:**
+  - [x] No dedicated database required (worker owns no logical DB; Media Service owns metadata) — documented boundary.
+  - [ ] If any state/cache is introduced, document and keep outside other services' DBs.
+- **API checklist:**
+  - [x] No public REST API planned (background worker) — internal job/event handlers only.
+  - [ ] Define/document job and event payload contracts and status callbacks/events.
+- **Security checklist:**
+  - [ ] Validate incoming job/event payloads and image formats.
+  - [ ] Decompression-bomb/resource limits, Sharp safety settings, no arbitrary file paths.
+  - [ ] MinIO least-privilege access; no secrets in logs.
+  - [ ] Container runs unprivileged; queue/event input treated as untrusted.
+- **Testing checklist:**
+  - [ ] Unit tests (image transforms, validation, retry logic).
+  - [ ] Integration tests (real Redis/BullMQ, RabbitMQ, MinIO, sample images; failure/retry/duplicate scenarios).
+  - [ ] Typecheck, lint, build.
+- **Docker integration checklist:**
+  - [ ] Dockerfile (Sharp-compatible image, non-root, multi-stage; coordinate platform/engine).
+  - [ ] Compose worker service + dependencies/healthcheck (coordinate shared compose).
+- **Documentation checklist:**
+  - [ ] `workers/image-processing-worker/README.md` (jobs, events, variants, env, failure behavior).
+  - [ ] Update event documentation and root README (coordinated).
+- **Completion criteria:** End-to-end processing of uploaded images verified with real Sharp/MinIO/Redis/RabbitMQ; variants stored and events/status emitted; retry/failure/duplicate handling tested; docs/typecheck/lint/build complete; container healthy in Compose; merged to `develop`.
+
+### 7. Comment Service
+
+- **Developer:** Mahlet (Workstream A)
+- **Branch:** `feature/comment-service`
+- **Purpose:** Own comments/replies on photos and albums, moderation state if required, and comment ownership/authorization.
+- **Dependencies:** `comment_db`, auth/JWT validation, Album/Media references by ID via REST/events, API Gateway (later), notification/reporting events for comments.
+- **Implementation checklist:**
+  - [ ] Service setup.
+  - [ ] Create, retrieve, update, delete comments.
+  - [ ] Comment ownership and authorization.
+  - [ ] Validation, error handling.
+- **Database checklist:**
+  - [ ] Prisma schema and migration owned by `comment_service` in `comment_db`.
+  - [ ] No cross-service DB access/foreign keys; author/album/media IDs by value.
+  - [ ] Isolated test database/migrations.
+- **API checklist:**
+  - [ ] REST endpoints for comment CRUD/list (album/media scoped, pagination as designed).
+  - [ ] Consistent envelopes/status codes/validation/errors.
+- **Security checklist:**
+  - [ ] JWT auth + owner/access authorization (edit/delete own comments only; resource access checks).
+  - [ ] Input validation (content length/sanitization policy), safe error responses.
+  - [ ] Service rate limits/headers/CORS per standards; no secrets logged.
+- **Testing checklist:**
+  - [ ] Unit tests.
+  - [ ] Integration tests (real `comment_db` and dependent service mocks/contracts).
+  - [ ] Typecheck, lint, build.
+- **Docker integration checklist:**
+  - [ ] Dockerfile (multi-stage, non-root).
+  - [ ] Compose service + migrator + healthcheck (coordinate shared compose).
+- **Documentation checklist:**
+  - [ ] `services/comment-service/README.md` (endpoints, validation, authorization, events).
+  - [ ] Root/env docs updates coordinated.
+- **Completion criteria:** Comment CRUD and ownership/authorization verified; `comment_db` migration applied; tests/typecheck/lint/build pass; container healthy; Album/Media integration verified; docs updated; merged to `develop`.
+
+### 8. Sharing Service
+
+- **Developer:** Mahlet (Workstream A)
+- **Branch:** `feature/sharing-service`
+- **Purpose:** Own share links, public/private grants, expiring access tokens, and access audit for shared albums/media.
+- **Dependencies:** `sharing_db`, auth/JWT validation, Album Service and Media Service resource checks/contracts, API Gateway (later), events for notifications/reporting.
+- **Implementation checklist:**
+  - [ ] Service setup.
+  - [ ] Sharing permissions.
+  - [ ] Album sharing and media sharing.
+  - [ ] Public and private access.
+  - [ ] Share links where required.
+  - [ ] Permission validation.
+  - [ ] Validation, error handling.
+- **Database checklist:**
+  - [ ] Prisma schema and migration owned by `sharing_service` in `sharing_db`.
+  - [ ] No cross-service DB access/foreign keys; resource/owner IDs by value.
+  - [ ] Isolated test database/migrations.
+- **API checklist:**
+  - [ ] REST endpoints for creating/managing/revoking shares and public share-link resolution.
+  - [ ] Consistent envelopes/status codes/validation/errors.
+- **Security checklist:**
+  - [ ] Authorization and ownership checks on share management.
+  - [ ] Unpredictable/expiring share tokens; hashed storage if applicable; access validation/auditing.
+  - [ ] Do not expose private resources; safe error responses/no secret logging.
+  - [ ] Rate limiting/protection for public share endpoints.
+- **Testing checklist:**
+  - [ ] Unit tests (permission/expiry rules).
+  - [ ] Integration tests (real `sharing_db`; public/private/expired share behavior; cross-service access checks).
+  - [ ] Typecheck, lint, build.
+- **Docker integration checklist:**
+  - [ ] Dockerfile (multi-stage, non-root).
+  - [ ] Compose service + migrator + healthcheck (coordinate shared compose).
+- **Documentation checklist:**
+  - [ ] `services/sharing-service/README.md` (permissions, share links, expiry, examples, errors).
+  - [ ] Event/env/root docs updates coordinated.
+- **Completion criteria:** Sharing permissions and share links verified end-to-end with Album/Media checks; `sharing_db` migration applied; tests/typecheck/lint/build pass; container healthy; docs updated; merged to `develop`.
+
+### 9. Notification Service
+
+- **Developer:** Meaza (Workstream B)
+- **Branch:** `feature/notification-service`
+- **Purpose:** Consume domain events and deliver email notifications via Mailpit (local), maintain notification history/status, and handle retries/failures idempotently.
+- **Dependencies:** `notification_db`, RabbitMQ consumers (`auth.events` and future domain events), Mailpit SMTP (`mailpit:1025`), event contracts, API Gateway (later) for notification endpoints if applicable.
+- **Implementation checklist:**
+  - [ ] Service setup.
+  - [ ] RabbitMQ consumers and domain event handling.
+  - [ ] Email notifications with Mailpit integration.
+  - [ ] Notification history and status.
+  - [ ] Retry handling, failure handling.
+- **Database checklist:**
+  - [ ] Prisma schema and migration owned by `notification_service` in `notification_db` (history/status, delivery attempts).
+  - [ ] No cross-service DB access/foreign keys; user/event references by ID.
+  - [ ] Isolated test database/migrations.
+- **API checklist:**
+  - [ ] REST endpoints for notification listing/status/read state as designed (if exposed).
+  - [ ] Consistent validation/error envelopes and pagination.
+- **Security checklist:**
+  - [ ] Validate event payloads; idempotent consumption (duplicate event handling).
+  - [ ] No secret/PII leakage in logs/emails; Mailpit local-only SMTP config.
+  - [ ] User authorization for reading notifications; service headers/error safety.
+- **Testing checklist:**
+  - [ ] Unit tests (event handlers, templates, retry/failure logic).
+  - [ ] Integration tests (real `notification_db`, RabbitMQ, Mailpit; duplicate/retry scenarios).
+  - [ ] Typecheck, lint, build.
+- **Docker integration checklist:**
+  - [ ] Dockerfile (multi-stage, non-root).
+  - [ ] Compose service + migrator + healthcheck + Mailpit dependency (coordinate shared compose).
+- **Documentation checklist:**
+  - [ ] `services/notification-service/README.md` (consumed events, email flows, history, env, retries).
+  - [ ] Event catalog/root docs updates coordinated.
+- **Completion criteria:** Consumes real events and delivers Mailpit emails; history/status persisted; retry/failure/duplicate behavior tested; tests/typecheck/lint/build pass; container healthy; docs updated; merged to `develop`.
+
+### 10. Reporting Service
+
+- **Developer:** Meaza (Workstream B)
+- **Branch:** `feature/reporting-service`
+- **Purpose:** Consume domain events into read-only projections and expose reporting/stats endpoints (storage usage, uploads, engagement) from its own `reporting_db`.
+- **Dependencies:** `reporting_db`, RabbitMQ consumers and event contracts from auth/user/album/media/comment/sharing, API Gateway (later).
+- **Implementation checklist:**
+  - [ ] Service setup.
+  - [ ] Event consumption.
+  - [ ] Statistics collection and reporting data processing.
+  - [ ] Reporting endpoints and data aggregation.
+  - [ ] Duplicate event handling and retry handling.
+- **Database checklist:**
+  - [ ] Prisma schema and migration owned by `reporting_service` in `reporting_db` (projections/aggregates).
+  - [ ] No cross-service DB access/foreign keys.
+  - [ ] Isolated test database/migrations.
+- **API checklist:**
+  - [ ] REST reporting endpoints with consistent validation/error envelopes and pagination/date filters as designed.
+- **Security checklist:**
+  - [ ] JWT auth/authorization on reporting endpoints (as defined).
+  - [ ] Validate event payloads; safe aggregation and error responses; no secret logging.
+  - [ ] Rate limits/headers per standards; read-only behavior within owned DB.
+- **Testing checklist:**
+  - [ ] Unit tests (projection/aggregation logic).
+  - [ ] Integration tests (real `reporting_db`, RabbitMQ consumer with duplicates/retries).
+  - [ ] Typecheck, lint, build.
+- **Docker integration checklist:**
+  - [ ] Dockerfile (multi-stage, non-root).
+  - [ ] Compose service + migrator + healthcheck + RabbitMQ dependency (coordinate shared compose).
+- **Documentation checklist:**
+  - [ ] `services/reporting-service/README.md` (consumed events, metrics/endpoints, examples, env).
+  - [ ] Event catalog/root docs updates coordinated.
+- **Completion criteria:** Projections updated from real events with duplicate handling verified; reporting endpoints return correct aggregates; tests/typecheck/lint/build pass; container healthy; docs updated; merged to `develop`.
+
+---
+
+## 6. Complete System Integration
+
+All cross-service integration tasks remain **unchecked** because only the Authentication Service
+exists; auth-service's publish path is verified in isolation, but no cross-service consumers or REST
+integrations exist yet.
+
+- [ ] Authentication and User Service integration.
+- [ ] User and Album Service integration.
+- [ ] Album and Media Service integration.
+- [ ] Media and Image Processing Worker integration.
+- [ ] RabbitMQ event integration.
+- [ ] Notification event integration.
+- [ ] Sharing and Album Service integration.
+- [ ] Comment and Album/Media integration.
+- [ ] Reporting event integration.
+- [ ] API Gateway integration.
+- [ ] Frontend and API integration.
+- [ ] End-to-end user workflows.
+- [ ] Error propagation.
+- [ ] Service availability handling.
+- [ ] Duplicate event handling.
+- [ ] Retry behavior.
+- [ ] Data consistency checks.
+
+### Service dependencies and integration order
+
+1. **Authentication Service baseline** — done; publishes `auth.user.registered`,
+   `auth.user.email_verified`, `auth.user.password_reset`; issues JWT access tokens and refresh
+   sessions.
+2. **Auth reliability (outbox)** — make auth events delivery reliable before User/Notification/
+   Reporting consumers depend on them.
+3. **User/Profile Service** — consumes auth events / validates JWT; owns `user_db`.
+4. **Album Service** — uses auth/user identity; owns `album_db`.
+5. **Media Service + MinIO + Image Processing Worker** — Media owns `media_db`, uploads to MinIO,
+   publishes processing events/jobs; worker uses Redis/BullMQ + Sharp + MinIO; album-media
+   references via IDs/events.
+6. **Sharing Service** — checks album/media access; owns `sharing_db`.
+7. **Comment Service** — references album/media and author; owns `comment_db`.
+8. **Notification Service** — consumes auth and domain events, sends Mailpit email, stores history
+   in `notification_db`.
+9. **Reporting Service** — consumes domain events into `reporting_db` projections.
+10. **API Gateway** — activate routes only as each service becomes implemented, operational, and
+    verified; propagate request IDs, enforce limits/timeouts, coordinate CORS.
+11. **Frontend** — integrate against the API Gateway for end-to-end workflows.
+
+---
+
+## 7. Security Checklist (System-Wide)
+
+This section tracks the final system-wide security review. Where a baseline is already verified for
+the implemented auth-service/infrastructure, it is recorded separately from the overall review gate.
+
+- [ ] Authentication security review. *(Baseline: auth-service security design/tests verified; final review after reliability work and frontend/gateway integration.)*
+- [ ] Authorization review. *(Baseline: auth endpoints enforce access-token auth; no other services or profile/album/media authorization exist yet.)*
+- [ ] JWT validation. *(Baseline: auth-service validates signature/issuer/audience/type/expiry in tests; API Gateway/other services still need validation review.)*
+- [ ] Password security. *(Baseline: bcrypt cost configurable, password policy, no plaintext storage/logging verified in auth-service.)*
+- [ ] Input validation. *(Baseline: strict zod validation in auth-service; must be repeated per service/frontend.)*
+- [ ] File upload security. *(Blocked: media-service and upload UI not implemented.)*
+- [ ] Image processing security. *(Blocked: image-processing-worker not implemented.)*
+- [ ] API rate limiting. *(Baseline: Redis-backed per-IP rate limiting verified for auth-service; gateway/other services pending.)*
+- [ ] CORS configuration. *(Baseline: allow-list configured in auth-service and documented env; gateway/frontend origins to coordinate.)*
+- [ ] HTTP security headers. *(Baseline: Helmet in auth-service, `server_tokens off` in Nginx; final gateway/frontend review pending.)*
+- [x] Database isolation. *(Verified: 8 dedicated databases/roles, PUBLIC revoked, cross-db access denied for `auth_service` → `user_db`; no cross-service FKs exist.)*
+- [ ] Secrets management. *(Baseline: `.env` git-ignored, `.env.example` templates, no secrets committed, services load from env; final review of all new service configs/secrets needed.)*
+- [ ] Logging redaction. *(Baseline: auth-service structured logger redacts sensitive keys and secret scan had 0 matches; final review across all services/gateway/worker.)*
+- [ ] Error response safety. *(Baseline: centralized error handler prevents stack/detail leakage in auth-service; repeat for all services/gateway.)*
+- [ ] RabbitMQ security. *(Baseline: custom admin user, default `guest` removed, localhost-bound management port; queue/exchange ACL review pending.)*
+- [ ] Redis security. *(Baseline: requirepass enabled, localhost-only published port, AOF + noeviction; review across future worker/services.)*
+- [ ] MinIO access policies. *(Baseline: private bucket, localhost-only ports; service-specific credentials/least-privilege policies not yet created.)*
+- [ ] Container security. *(Baseline: auth image pinned Node/non-root `node` user, multi-stage; infra images pinned; final review after all services/worker added.)*
+- [ ] Dependency vulnerability review.
+- [ ] OWASP-related security review.
+
+---
+
+## 8. Testing and Quality Assurance
+
+### Unit Testing
+
+- [x] Authentication. *(8 unit files/39 tests passed; includes password, JWT, tokens, email, validators, authenticate middleware, config, templates.)*
+- [ ] User/Profile.
+- [ ] Album.
+- [ ] Media.
+- [ ] Image Processing Worker.
+- [ ] Comment.
+- [ ] Sharing.
+- [ ] Notification.
+- [ ] Reporting.
+- [ ] Frontend.
+
+### Integration Testing
+
+- [x] Database integration. *(Auth-service integration tests against real isolated `auth_db_test`; migrations verified.)*
+- [x] Redis integration. *(Auth-service rate-limit tests exercise real Redis limiter, keys, 429 behavior.)*
+- [x] RabbitMQ integration. *(Auth-service event tests publish to real broker and consume via temporary queue; `auth.events` exchange verified.)*
+- [x] Mailpit integration. *(Auth-service tests verify real SMTP delivery, links/tokens, generic responses/no email cases.)*
+- [ ] MinIO integration.
+- [ ] Inter-service REST integration.
+- [ ] Event-driven integration. *(Auth-service publisher verified individually; cross-service producer/consumer integration pending.)*
+- [ ] API Gateway integration.
+
+### End-to-End Testing
+
+- [ ] User registration and login.
+- [ ] Email verification.
+- [ ] Album creation.
+- [ ] Image upload.
+- [ ] Image processing.
+- [ ] Image viewing.
+- [ ] Comments.
+- [ ] Sharing.
+- [ ] Notifications.
+- [ ] Reporting.
+
+*(Note: auth-only API workflows were verified against the live container earlier with 21/21 smoke checks, but full-system E2E covering frontend/gateway/services remains unchecked.)*
+
+### Quality Checks
+
+- [ ] Typecheck (project-wide; **auth-service baseline passes** — all future services/frontend must also pass).
+- [ ] Lint (project-wide; **auth-service baseline passes** — all future services/frontend must also pass).
+- [ ] Build (project-wide; **auth-service build passes** — full system build pending).
+- [ ] Test coverage review.
+- [ ] Dependency review.
+- [x] Docker Compose validation. *(Verified `docker compose config --quiet` passes for current Compose services; rerun whenever shared compose changes.)*
+- [ ] Full system health verification. *(Only infrastructure + auth-service currently running/healthy; full system not yet assembled.)*
+
+---
+
+## 9. Documentation and Final Delivery
+
+- [x] Root README. *(Exists and current for infrastructure + auth-service; keep updated as system grows.)*
+- [x] Architecture documentation. *(README Architecture section + `docs/DEVELOPMENT_STANDARDS.md`; extend with detailed inter-service design as needed.)*
+- [x] Database documentation. *(Database ownership/isolation in `docs/DOCKER_INFRASTRUCTURE.md`; auth schema in `services/auth-service/README.md`; extend for future service schemas.)*
+- [ ] API documentation. *(Only Authentication Service API is documented so far in `services/auth-service/README.md`; full-system API reference pending.)*
+- [x] Authentication documentation. *(`services/auth-service/README.md` covers all auth endpoints, validation, errors, examples, security, schema, events, Redis, email, Docker, tests, limitations.)*
+- [ ] Service-specific documentation. *(Completed for `auth-service` only; all other services/worker/client need READMEs.)*
+- [ ] Event documentation. *(Auth events and reliability limitations documented; full cross-service event catalog/contracts pending.)*
+- [x] Docker setup documentation. *(`docs/DOCKER_INFRASTRUCTURE.md`, root README local stack section, auth-service README Docker section.)*
+- [x] Environment setup documentation. *(`.env.example`, `.env.test.example`, root README, auth-service README; update per new service.)*
+- [x] Development instructions. *(README quick start + `docs/DEVELOPMENT_STANDARDS.md` + auth-service host-dev instructions.)*
+- [x] Testing instructions. *(Auth-service README §13 documents unit/integration tests and isolated test DB setup.)*
+- [x] Troubleshooting guide. *(`docs/DOCKER_INFRASTRUCTURE.md` §16 troubleshooting table.)*
+- [ ] System deployment instructions. *(Full-stack Compose startup/verification instructions for all services/worker/frontend pending.)*
+- [ ] Final project demonstration preparation.
+
+> Documentation drift noted: `docs/DOCKER_INFRASTRUCTURE.md` still says microservices are not part of
+> `docker-compose.yml` and refers to auth-service emails in the future (written before auth-service
+> implementation). Root README is current. This tracker task intentionally did not modify existing
+> documentation; reconcile the Docker guide when updating docs next.
+
+---
+
+## 10. Developer Ownership and Git Workflow
+
+### Ownership summary
+
+| Owner | Backend workstreams | Feature branches |
+| --- | --- | --- |
+| **Mahlet** | A1 Authentication reliability, A2 User/Profile, A3 Album, A4 Comment, A5 Sharing | `feature/auth-event-reliability`, `feature/user-service`, `feature/album-service`, `feature/comment-service`, `feature/sharing-service` |
+| **Meaza** | B1 Media, B2 Image Processing Worker, B3 Notification, B4 Reporting, B5 API Gateway | `feature/media-service`, `feature/image-processing-worker`, `feature/notification-service`, `feature/reporting-service`, `feature/api-gateway` |
+| **To be agreed** | Frontend (assign later by workload) | TBD |
+| **Shared** | Infrastructure, integration, security review, final testing, final documentation; coordinate shared files | Use feature branches for shared work; do not rewrite shared infra independently |
+
+### Git collaboration rules
+
+1. `main` is the stable branch.
+2. `develop` is the integration branch.
+3. Every feature branch must start from the latest `develop`.
+4. Each developer owns their assigned service implementation.
+5. Do not work on the same service simultaneously.
+6. Coordinate changes to shared files.
+7. Do not independently rewrite `docker-compose.yml`.
+8. Do not independently modify shared environment configuration.
+9. Do not commit secrets.
+10. Use Conventional Commits.
+11. Do not include step or phase numbers in branch names or commit messages.
+12. Run tests, lint, typecheck, and build before requesting a merge.
+13. Review the diff before committing.
+14. Do not push automatically.
+15. Do not merge automatically.
+16. Do not merge unfinished work into `main`.
+
+### Commit message examples
+
+- `feat(auth): add transactional outbox`
+- `feat(user): implement user profile service`
+- `feat(album): implement album service`
+- `feat(media): implement media service`
+- `feat(worker): implement image processing worker`
+- `feat(comment): implement comment service`
+- `feat(sharing): implement sharing service`
+- `feat(notification): implement notification service`
+- `feat(reporting): implement reporting service`
+- `feat(gateway): configure API gateway routing`
+
+### Shared-file coordination
+
+- `docker-compose.yml`, `.env.example`, root `README.md`, `docs/`, and `PROGRESS.md` are shared.
+- When a service needs new Compose services, ports, env variables, or migrations, coordinate with the
+  other developer before editing shared files; keep each change scoped and reviewed together with
+  the owning service feature branch.
+- **Never commit `.env`, `.env.test`, passwords, JWT secrets, tokens, or connection strings with
+  real credentials.**
+
+### Progress update rules
+
+1. Update the corresponding checklist in this file whenever implementation is completed.
+2. Record the responsible developer.
+3. Record the relevant branch and commit.
+4. Record the tests performed.
+5. Mark `[x]` only after successful verification.
+6. Leave unfinished integration work unchecked even if individual services are complete.
+7. Do not mark an entire service complete just because basic endpoints work; all completion criteria
+   (implementation, database, API, security, tests, Docker, documentation) must be met.
+
+---
+
+## Known Limitations and Unresolved Technical Decisions
+
+### Known limitations in completed work
+
+- **Authentication Service events are best-effort:** no transactional outbox; publish happens after
+  DB commit; crash/broker outage can lose events; lazy reconnect; possible duplicates; no retry/DLQ
+  topology yet. Tracked as A1.
+- **Access tokens are stateless until expiry:** logout/logout-all/reset revoke refresh sessions
+  immediately, but already-issued access tokens remain valid until TTL expiry (default 15 min).
+  Re-evaluate under the final security design.
+- **Refresh reuse tracking:** only the immediately previous refresh token hash is stored per
+  session; older tokens fail as invalid without triggering session revocation.
+- **Rate limiting is per-IP only:** no per-account lockout/CAPTCHA; shared NATs share limits.
+- **No scheduled cleanup** for expired auth sessions/tokens yet.
+- **No admin/account-status change endpoint** yet; `auth.user.account_status_changed` is reserved
+  only and never emitted.
+- **Registration email failure:** account is created (unverified) and request returns
+  `503 EMAIL_DELIVERY_FAILED`; recoverable via resend; `auth.user.registered` is still published.
+- **MinIO images:** uses pinned community images `alpine/minio:RELEASE.2025-10-15T17-29-55Z` and
+  `bitnamilegacy/minio-client:2025.7.21-debian-12-r3` because official MinIO community image names
+  were removed (documented in `docs/DOCKER_INFRASTRUCTURE.md`).
+- **Service-specific MinIO credentials/policies** do not exist yet; the media service currently
+  would rely on local root credentials until a dedicated user/policy is provisioned.
+
+### Unresolved technical decisions / assumptions
+
+1. **API Gateway implementation shape:** `README.md` describes an `api-gateway` microservice and
+   Nginx in front, `services/api-gateway/` exists as a placeholder, `default.conf` shows a commented
+   `api_gateway:4000` upstream, while Workstream B5 assigns "Nginx gateway configuration" and
+   routing to Meaza. Decide whether the API Gateway is a Node service behind Nginx, pure Nginx
+   config, or both; finalize gateway ports/upstreams before implementing B5.
+2. **Service ports and contracts:** only auth-service uses host port 4001; remaining service
+   ports, request/response contracts, pagination envelopes, and error details must be finalized
+   before gateway/frontend integration.
+3. **Event catalog and delivery semantics:** auth events exist; full list of domain events,
+   payload versions, idempotency keys, retry/DLQ strategy, and reporting/notification consumers must
+   be agreed across both workstreams. Outbox design for auth (A1) may become a pattern for other
+   services.
+4. **MinIO least-privilege access:** whether to provision dedicated MinIO users/policies per
+   service/bucket prefix or use shared root credentials locally; decide before media/worker
+   implementation.
+5. **Requirements/NFR artifacts:** formal requirements documents are absent; the existing
+   `README.md`/standards docs serve as the current baseline. Decide whether to create dedicated
+   requirements/NFR docs.
+6. **Frontend ownership and technical decisions:** owner assignment, component/design system,
+   state management, API client conventions, and testing framework are not yet decided.
+7. **Image processing specifications:** upload size limits, allowed formats, thumbnail/display
+   variant dimensions, optimization formats (e.g. WebP/AVIF), and Sharp security/resource limits
+   need concrete values.
+8. **Account lifecycle semantics:** profile deletion vs deactivation vs auth account deletion,
+   data retention, and cleanup scheduling need a cross-service design.
+9. **Sharing semantics:** share-link expiry defaults, token storage/validation details, and public
+   access model need final design.
+10. **Coverage and vulnerability tooling:** no coverage thresholds or dependency vulnerability
+    review process has been configured yet.
+11. **Documentation drift:** `docs/DOCKER_INFRASTRUCTURE.md` still states auth-service is future
+    work and infra-only Compose; update while keeping it accurate as services are added.
+
+---
+
+## Discrepancies and Assumptions Found During Inspection
+
+- **Requirements/NFR docs:** Repository has architecture/standards/README narrative but no formal
+  requirements documents; those foundation checkboxes are left unchecked rather than assumed
+  complete.
+- **RabbitMQ topology:** `auth.events` topic exchange exists because auth-service declares it at
+  runtime; there are no durable queues. Infrastructure "exchange configuration" and "queue
+  configuration" are therefore left unchecked for full infrastructure scope.
+- **Docker infrastructure doc outdated:** `docs/DOCKER_INFRASTRUCTURE.md` says only infrastructure is
+  in `docker-compose.yml` and auth-service is future; actually `auth-service` and
+  `auth-service-migrate` are defined and running. Root README was updated when auth-service was
+  implemented. Existing doc was not modified in this task per instructions.
+- **Nginx vs API Gateway:** Nginx currently runs as "infrastructure-gateway" with only `/healthz`
+  and returns 503 for other paths; `services/api-gateway/` is empty. API Gateway routing is
+  correctly unchecked.
+- **Frontend:** `client/` contains only `.gitkeep` placeholders; no frontend implementation exists
+  and all frontend tasks are unchecked.
+- **Other microservices/worker:** All directories outside auth-service contain only `.gitkeep`;
+  none are implemented and all tasks are unchecked.
+- **Git state:** Final branch is `develop`; `feature/auth-service` is retained; `develop` is ahead of
+  `origin/develop` by 2 unpushed commits (prior auth merge). No commits, merges, or pushes were made
+  during this tracker task. Only `PROGRESS.md` was created.
