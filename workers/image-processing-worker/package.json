@@ -1,0 +1,37 @@
+{
+  "name": "@photo-gallery/image-processing-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Background Sharp image processing worker consuming media.processing_requested events from RabbitMQ.",
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.758.0",
+    "amqplib": "2.4.4",
+    "dotenv": "18.0.10",
+    "sharp": "^0.33.5",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "eslint": "10.17.0",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2"
+  }
+}
