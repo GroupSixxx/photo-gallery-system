@@ -1,0 +1,93 @@
+// Photo Gallery System — Album Service database schema.
+//
+// Owned exclusively by `album-service` in the `album_db` logical database.
+// Stores album metadata, authoritative album/media membership and ordering,
+// media-deletion idempotency records, and the transactional outbox. No
+// cross-service foreign keys: `owner_id` and `media_id` are stored by value.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AlbumOutboxEventStatus {
+  PENDING
+  PROCESSING
+  PUBLISHED
+  FAILED
+}
+
+/// Album metadata owned by the Album Service. Soft deletion sets `deletedAt`
+/// and removes memberships in the same transaction as `album.deleted` outbox.
+model Album {
+  id          String    @id @default(uuid()) @db.Uuid
+  ownerId     String    @map("owner_id") @db.Uuid
+  title       String    @db.VarChar(120)
+  description String?   @db.VarChar(2000)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  media AlbumMedia[]
+
+  @@index([ownerId, deletedAt, createdAt(sort: Desc)], map: "idx_albums_owner_active_created")
+  @@index([deletedAt], map: "idx_albums_deleted_at")
+  @@map("albums")
+}
+
+/// Authoritative album membership and ordering. `mediaId` references Media
+/// Service data by value only; there is no cross-service foreign key.
+model AlbumMedia {
+  albumId  String   @map("album_id") @db.Uuid
+  mediaId  String   @map("media_id") @db.Uuid
+  position Int
+  addedAt  DateTime @default(now()) @map("added_at") @db.Timestamptz(6)
+
+  album Album @relation(fields: [albumId], references: [id], onDelete: Cascade)
+
+  @@id([albumId, mediaId])
+  @@unique([albumId, position], map: "uq_album_media_album_position")
+  @@index([mediaId], map: "idx_album_media_media_id")
+  @@map("album_media")
+}
+
+/// Transactional idempotency ledger for consumed Media domain events.
+model ProcessedMediaEvent {
+  eventId      String   @id @map("event_id") @db.Uuid
+  eventType    String   @map("event_type") @db.VarChar(128)
+  eventVersion Int      @map("event_version")
+  mediaId      String?  @map("media_id") @db.Uuid
+  processedAt  DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  @@index([mediaId], map: "idx_processed_media_events_media_id")
+  @@map("processed_media_events")
+}
+
+/// Transactional outbox for Album domain events. Rows are written in the same
+/// transaction as the album/membership mutation they describe.
+model AlbumOutboxEvent {
+  eventId       String                  @id @map("event_id") @db.Uuid
+  sequence      BigInt                  @unique @default(autoincrement())
+  eventType     String                  @map("event_type") @db.VarChar(128)
+  eventVersion  Int                     @default(1) @map("event_version")
+  correlationId String?                 @map("correlation_id") @db.VarChar(128)
+  occurredAt    DateTime                @map("occurred_at") @db.Timestamptz(6)
+  payload       Json
+  status        AlbumOutboxEventStatus  @default(PENDING)
+  attemptCount  Int                     @default(0) @map("attempt_count")
+  nextAttemptAt DateTime                @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedBy      String?                 @map("locked_by") @db.VarChar(128)
+  lockToken     String?                 @map("lock_token") @db.Uuid
+  lockedUntil   DateTime?               @map("locked_until") @db.Timestamptz(6)
+  lastError     String?                 @map("last_error")
+  createdAt     DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  publishedAt   DateTime?               @map("published_at") @db.Timestamptz(6)
+
+  @@index([status, nextAttemptAt, sequence], map: "idx_album_outbox_pending")
+  @@index([status, publishedAt, sequence], map: "idx_album_outbox_published_retention")
+  @@map("album_outbox_events")
+}
