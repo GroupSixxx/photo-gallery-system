@@ -59,6 +59,19 @@ const configSchema = z
     // with Auth Service keys when both services share the same Redis instance.
     USER_SERVICE_REDIS_KEY_PREFIX: z.string().min(1).default('user-service'),
 
+    // RabbitMQ Auth event consumer. One shared application account is used
+    // temporarily (D-17 per-service credentials/topology remain unresolved).
+    RABBITMQ_URL: z
+      .string()
+      .min(1, 'RABBITMQ_URL is required')
+      .refine((value) => /^amqps?:\/\//.test(value), {
+        message: 'RABBITMQ_URL must start with amqp:// or amqps://',
+      }),
+    CONSUMER_PREFETCH: z.coerce.number().int().min(1).max(50).default(10),
+    CONSUMER_MAX_RETRIES: z.coerce.number().int().min(0).max(10).default(5),
+    CONSUMER_RETRY_BASE_MS: z.coerce.number().int().min(100).max(60_000).default(1000),
+    CONSUMER_RETRY_MAX_MS: z.coerce.number().int().min(500).max(3_600_000).default(600_000),
+
     // Rate limiting (per client IP unless noted). Disable only in automated tests.
     RATE_LIMIT_ENABLED: booleanString('true'),
     RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
