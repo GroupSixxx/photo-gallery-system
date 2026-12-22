@@ -104,7 +104,7 @@ messaging, or external email providers.
 | Image Processing Worker | Meaza | **In progress (code, Sharp unit tests & build verified)** — RabbitMQ-primary consumer (D-10), retry/DLQ topology, Sharp WebP pipeline (`thumbnail` 320px / `display` 1600px, EXIF stripped), MinIO worker adapter, authenticated internal callback client, Dockerfile, README, and 11/11 unit tests passing; live Docker/RabbitMQ/MinIO integration pending |
 | Notification Service | Meaza | **Not started** *(placeholder only)* |
 | Reporting Service | Meaza | **In progress (code, unit tests & build verified)** — RabbitMQ event consumers for 6 exchanges, retry/DLQ topology, idempotent read-model projections (`reporting_db`), user-scoped REST API (D-14), Dockerfile, README, and 9/9 unit tests passing; live Docker/DB/RabbitMQ integration pending |
-| API Gateway | Meaza | **Not started** — only Nginx infrastructure health endpoint exists; no API routing; `services/api-gateway/` placeholder only |
+| API Gateway | Meaza | **In progress (hybrid gateway code, Nginx template & tests verified)** — stateless Node `api-gateway` (`4000`) behind Nginx (`8080`, D-01), fresh `X-Request-Id` generation, identity-header stripping, `/internal/*` `404` block, size limits, timeouts, CORS, auth-only route enabled by default, 7/7 tests passing, 0 vulnerabilities; Compose wiring & live Nginx activation pending Docker |
 | Frontend | To be agreed | **Not started** — `client/` contains only placeholder `.gitkeep` files |
 | System Integration | Shared | **Not started** — auth-service event publisher verified in isolation, but no cross-service integrations exist yet |
 | Security Review | Shared | **Not started at system level** — auth-service baseline and infrastructure isolation verified; full-system review blocked on remaining services/frontend |
@@ -502,22 +502,22 @@ Branch: `feature/reporting-service`
 
 Branch: `feature/api-gateway`
 
-- [ ] Nginx gateway configuration.
-- [ ] Authentication routing.
-- [ ] User service routing.
-- [ ] Album service routing.
-- [ ] Media service routing.
-- [ ] Comment service routing.
-- [ ] Sharing service routing.
-- [ ] Notification service routing where applicable.
-- [ ] Reporting service routing.
-- [ ] Request size limits.
-- [ ] Timeouts.
-- [ ] Request ID propagation.
-- [ ] CORS coordination.
-- [ ] Health checks.
-- [ ] Gateway integration tests.
-- [ ] Documentation.
+- [ ] Nginx gateway configuration. *(`infrastructure/nginx/conf.d/default.conf` updated with `/internal/` `404`, limits/timeouts, and prepared `api_gateway` proxy blocks; live activation pending Compose wiring and Docker.)*
+- [x] Authentication routing. *(`ENABLE_AUTH_ROUTE=true` by default -> `auth-service:4001`, verified via local upstream test.)*
+- [ ] User service routing. *(Config-gated `ENABLE_USER_ROUTE=false` -> returns `503` until `user-service` is merged & healthy.)*
+- [ ] Album service routing. *(Config-gated `ENABLE_ALBUM_ROUTE=false` -> returns `503` until `album-service` is merged & healthy.)*
+- [ ] Media service routing. *(Config-gated `ENABLE_MEDIA_ROUTE=false` -> returns `503` until `media-service` is merged & healthy.)*
+- [ ] Comment service routing. *(Config-gated `ENABLE_COMMENT_ROUTE=false` -> returns `503` until `comment-service` is merged & healthy.)*
+- [ ] Sharing service routing. *(Config-gated `ENABLE_SHARING_ROUTE=false` -> returns `503` until `sharing-service` is merged & healthy.)*
+- [ ] Notification service routing where applicable. *(Config-gated `ENABLE_NOTIFICATION_ROUTE=false` -> returns `503` until `notification-service` is merged & healthy.)*
+- [ ] Reporting service routing. *(Config-gated `ENABLE_REPORTING_ROUTE=false` -> returns `503` until `reporting-service` is merged & healthy.)*
+- [x] Request size limits. *(`1 MB` default / `25 MB` media upload enforced with streaming byte counter returning `413 PAYLOAD_TOO_LARGE`.)*
+- [x] Timeouts. *(Explicit upstream timeout returning `504 GATEWAY_TIMEOUT`, down upstream returning `502 BAD_GATEWAY`.)*
+- [x] Request ID propagation. *(Fresh trusted `X-Request-Id` generated per external request per D-03, spoofed inbound ID replaced, echoed back.)*
+- [x] CORS coordination. *(Allow-list covering `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`OPTIONS`, tested for allowed & denied origins.)*
+- [x] Health checks. *(`GET /health` liveness and `GET /health/ready` probing enabled upstream services.)*
+- [x] Gateway integration tests. *(7/7 tests passing against real local HTTP upstream in `tests/unit/gateway.test.ts`; live Docker E2E pending.)*
+- [x] Documentation. *(`services/api-gateway/README.md` complete.)*
 
 > Rule: **Do not route requests to services that are not yet implemented and operational.**
 > Currently only the Authentication Service is implemented; no API routing exists yet (only the
@@ -639,33 +639,33 @@ Implementation task lists also appear in the workstream sections above; both mus
 - **Purpose:** Single public entry point for the SPA: Nginx gateway/reverse proxy, routing to backend services, JWT verification/coordination, request-ID propagation, request size limits, timeouts, CORS coordination, health checks, response normalization.
 - **Dependencies:** Nginx infrastructure (`infrastructure/nginx/conf.d/default.conf`), implemented and operational backend services (currently only Authentication Service is implemented — do not route to unimplemented services), auth-service JWT contract, frontend origin/CORS decisions.
 - **Implementation checklist:**
-  - [ ] Service/gateway setup for `services/api-gateway/` (scope decision needed — see unresolved decisions).
-  - [ ] Nginx gateway configuration and routing activation.
-  - [ ] Request ID propagation.
-  - [ ] CORS coordination.
-  - [ ] Upgrade from `/healthz` infrastructure placeholder to real health checks.
-  - [ ] Gateway integration tests.
+  - [x] Service/gateway setup for `services/api-gateway/` (Hybrid D-01: Nginx `8080` -> Node `api-gateway:4000`).
+  - [ ] Nginx gateway configuration and routing activation. *(Config prepared with `/internal/` `404` block; proxy blocks commented until Compose container starts.)*
+  - [x] Request ID propagation.
+  - [x] CORS coordination.
+  - [x] Upgrade from `/healthz` infrastructure placeholder to real health checks. *(`GET /health` and `GET /health/ready` probing enabled upstreams; Nginx keeps `/healthz`.)*
+  - [x] Gateway integration tests. *(7/7 passing against real local HTTP upstream; live Docker E2E pending.)*
 - **Database checklist:**
   - [x] No database required (stateless gateway; ownership table documented).
 - **API checklist:**
-  - [ ] Authentication routing (`/api/v1/auth/...`).
-  - [ ] User, Album, Media, Comment, Sharing, Reporting, and applicable Notification service routing.
-  - [ ] Request size limits, timeouts, upstream error handling.
+  - [x] Authentication routing (`/api/v1/auth/...`). *(Enabled by default; other routes gated behind `ENABLE_*_ROUTE=false`.)*
+  - [ ] User, Album, Media, Comment, Sharing, Reporting, and applicable Notification service routing. *(Prepared & config-gated; activate only as each service merges and is healthy.)*
+  - [x] Request size limits, timeouts, upstream error handling.
 - **Security checklist:**
-  - [ ] Gateway JWT validation policy.
-  - [ ] Rate-limit/proxy headers/CORS/security headers review.
-  - [ ] No secrets in Nginx/gateway config; secret injection via environment.
+  - [ ] Gateway JWT validation policy. *(Services validate JWTs; gateway strips spoofed `X-User-*`/`X-Service-*`/`X-Internal-*` and blocks `/internal/*` — edge JWT/JWKS validation tracked under D-22.)*
+  - [x] Rate-limit/proxy headers/CORS/security headers review. *(Helmet, CORS allow-list, identity-header stripping, trusted `X-Request-Id`.)*
+  - [x] No secrets in Nginx/gateway config; secret injection via environment.
 - **Testing checklist:**
-  - [ ] Unit tests (if gateway service logic exists).
-  - [ ] Gateway integration tests.
-  - [ ] Health check verification.
+  - [x] Unit tests (if gateway service logic exists). *(7/7 passing.)*
+  - [ ] Gateway integration tests. *(Local upstream proxy tests pass; live Docker stack test pending.)*
+  - [x] Health check verification. *(Tested locally; live container check pending Docker.)*
 - **Docker integration checklist:**
-  - [ ] Compose service wiring coordinated with shared `docker-compose.yml`.
-  - [ ] Localhost-only port; healthcheck.
+  - [ ] Compose service wiring coordinated with shared `docker-compose.yml`. *(`Dockerfile` created; Compose wiring pending coordination.)*
+  - [ ] Localhost-only port; healthcheck. *(Pending Compose wiring.)*
 - **Documentation checklist:**
-  - [ ] Service/gateway README with routes, upstreams, errors, examples.
-  - [ ] Environment variables in `.env.example` (if any).
-  - [ ] Update root README and infrastructure guide.
+  - [x] Service/gateway README with routes, upstreams, errors, examples.
+  - [ ] Environment variables in `.env.example` (if any). *(Pending shared `.env.example` coordination.)*
+  - [ ] Update root README and infrastructure guide. *(Pending Phase 6 doc reconciliation.)*
 - **Completion criteria:** Gateway/routing implemented and verified only for operational services; request limits/timeouts/request-id/CORS/health checks verified; tests and docs complete; merged into `develop` after review.
 
 ### 2. Authentication Service
