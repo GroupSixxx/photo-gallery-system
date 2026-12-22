@@ -102,7 +102,7 @@ messaging, or external email providers.
 | Sharing Service | Mahlet | **Not started** *(placeholder only)* |
 | Media Service | Meaza | **Not started** *(placeholder only)* |
 | Image Processing Worker | Meaza | **Not started** *(placeholder only)* |
-| Notification Service | Meaza | **Not started** *(placeholder only)* |
+| Notification Service | Meaza | **In progress (code, unit tests & build verified)** — RabbitMQ domain consumers (D-12 non-duplicating Auth emails), retry/DLQ topology, Mailpit SMTP mailer with escaped HTML/text templates, notification history/status, own-scope REST API, Dockerfile, README, and 13/13 unit tests passing; live Docker/DB/Mailpit integration pending |
 | Reporting Service | Meaza | **Not started** *(placeholder only)* |
 | API Gateway | Meaza | **Not started** — only Nginx infrastructure health endpoint exists; no API routing; `services/api-gateway/` placeholder only |
 | Frontend | To be agreed | **Not started** — `client/` contains only placeholder `.gitkeep` files |
@@ -465,20 +465,20 @@ Branch: `feature/image-processing-worker`
 
 Branch: `feature/notification-service`
 
-- [ ] Service setup.
-- [ ] Database schema and migration.
-- [ ] RabbitMQ consumers.
-- [ ] Domain event handling.
-- [ ] Email notifications.
-- [ ] Mailpit integration.
-- [ ] Notification history.
-- [ ] Notification status.
-- [ ] Retry handling.
-- [ ] Failure handling.
-- [ ] Unit tests.
-- [ ] Integration tests.
-- [ ] Docker integration.
-- [ ] Documentation.
+- [x] Service setup. *(Layered Express 5 + strict TS, config, health/readiness endpoints, redacted logger, error handling, graceful shutdown.)*
+- [ ] Database schema and migration. *(Schema, initial migration SQL, and `setup-test-db.mjs` created; live apply against `notification_db` / `notification_db_test` pending Docker.)*
+- [ ] RabbitMQ consumers. *(Durable consumers for `media.events`, `sharing.events`, `comment.events` with `.retry.1..5` + `.dlq` implemented; live broker verification pending Docker.)*
+- [x] Domain event handling. *(Handles `media.processing_failed`, `sharing.created`, `sharing.revoked`, `comment.created`; explicitly ignores `auth.*` per D-12 and skips self/public-only shares.)*
+- [x] Email notifications. *(HTML + plain-text renderer with HTML escaping and CR/LF header sanitization.)*
+- [ ] Mailpit integration. *(`nodemailer` SMTP adapter implemented; live Mailpit delivery verification pending Docker.)*
+- [x] Notification history. *(`notifications` table + paginated `GET /api/v1/notifications` and `PATCH .../read` endpoints.)*
+- [x] Notification status. *(Tracks `PENDING`, `SENT`, `FAILED`, `SKIPPED`, `attempts`, `last_error_code`, `sent_at`, `read_at`.)*
+- [x] Retry handling. *(Bounded exponential backoff + jitter across `.retry.1..5`; `FAILED` rows re-claimed safely on retry without duplicating `SENT`/`SKIPPED` rows.)*
+- [x] Failure handling. *(Malformed events / exhausted retries routed to `.dlq`; email opt-out recorded as `SKIPPED`.)*
+- [x] Unit tests. *(2 files, 13/13 tests passing: `notification-events`, `http-routes`.)*
+- [ ] Integration tests. *(Pending live Docker stack for `notification_db_test`, RabbitMQ, and Mailpit.)*
+- [ ] Docker integration. *(Multi-stage non-root `Dockerfile` created; Compose wiring & live build pending Docker.)*
+- [x] Documentation. *(`services/notification-service/README.md` complete.)*
 
 ### B4. Reporting Service
 
@@ -940,32 +940,32 @@ Implementation task lists also appear in the workstream sections above; both mus
 - **Purpose:** Consume domain events and deliver email notifications via Mailpit (local), maintain notification history/status, and handle retries/failures idempotently.
 - **Dependencies:** `notification_db`, RabbitMQ consumers (`auth.events` and future domain events), Mailpit SMTP (`mailpit:1025`), event contracts, API Gateway (later) for notification endpoints if applicable.
 - **Implementation checklist:**
-  - [ ] Service setup.
-  - [ ] RabbitMQ consumers and domain event handling.
-  - [ ] Email notifications with Mailpit integration.
-  - [ ] Notification history and status.
-  - [ ] Retry handling, failure handling.
+  - [x] Service setup.
+  - [x] RabbitMQ consumers and domain event handling. *(Live broker verification pending Docker.)*
+  - [x] Email notifications with Mailpit integration. *(SMTP sender & escaped templates implemented; live Mailpit test pending Docker.)*
+  - [x] Notification history and status.
+  - [x] Retry handling, failure handling.
 - **Database checklist:**
-  - [ ] Prisma schema and migration owned by `notification_service` in `notification_db` (history/status, delivery attempts).
-  - [ ] No cross-service DB access/foreign keys; user/event references by ID.
-  - [ ] Isolated test database/migrations.
+  - [ ] Prisma schema and migration owned by `notification_service` in `notification_db` (history/status, delivery attempts). *(Schema and migration SQL written; live migrate deploy pending Docker.)*
+  - [x] No cross-service DB access/foreign keys; user/event references by ID.
+  - [ ] Isolated test database/migrations. *(`setup-test-db.mjs` and `.env.test.example` created; live DB creation pending Docker.)*
 - **API checklist:**
-  - [ ] REST endpoints for notification listing/status/read state as designed (if exposed).
-  - [ ] Consistent validation/error envelopes and pagination.
+  - [x] REST endpoints for notification listing/status/read state as designed (if exposed).
+  - [x] Consistent validation/error envelopes and pagination.
 - **Security checklist:**
-  - [ ] Validate event payloads; idempotent consumption (duplicate event handling).
-  - [ ] No secret/PII leakage in logs/emails; Mailpit local-only SMTP config.
-  - [ ] User authorization for reading notifications; service headers/error safety.
+  - [x] Validate event payloads; idempotent consumption (duplicate event handling).
+  - [x] No secret/PII leakage in logs/emails; Mailpit local-only SMTP config.
+  - [x] User authorization for reading notifications; service headers/error safety.
 - **Testing checklist:**
-  - [ ] Unit tests (event handlers, templates, retry/failure logic).
-  - [ ] Integration tests (real `notification_db`, RabbitMQ, Mailpit; duplicate/retry scenarios).
-  - [ ] Typecheck, lint, build.
+  - [x] Unit tests (event handlers, templates, retry/failure logic). *(2 files, 13/13 passing.)*
+  - [ ] Integration tests (real `notification_db`, RabbitMQ, Mailpit; duplicate/retry scenarios). *(Pending live Docker stack.)*
+  - [x] Typecheck, lint, build. *(`prisma generate`, `tsc`, `eslint .`, `npm run build` all pass.)*
 - **Docker integration checklist:**
-  - [ ] Dockerfile (multi-stage, non-root).
-  - [ ] Compose service + migrator + healthcheck + Mailpit dependency (coordinate shared compose).
+  - [x] Dockerfile (multi-stage, non-root).
+  - [ ] Compose service + migrator + healthcheck + Mailpit dependency (coordinate shared compose). *(Pending Docker + shared compose coordination.)*
 - **Documentation checklist:**
-  - [ ] `services/notification-service/README.md` (consumed events, email flows, history, env, retries).
-  - [ ] Event catalog/root docs updates coordinated.
+  - [x] `services/notification-service/README.md` (consumed events, email flows, history, env, retries).
+  - [ ] Event catalog/root docs updates coordinated. *(Pending integration.)*
 - **Completion criteria:** Consumes real events and delivers Mailpit emails; history/status persisted; retry/failure/duplicate behavior tested; tests/typecheck/lint/build pass; container healthy; docs updated; merged to `develop`.
 
 ### 10. Reporting Service
@@ -1090,7 +1090,7 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 - [ ] Image Processing Worker.
 - [ ] Comment.
 - [ ] Sharing.
-- [ ] Notification.
+- [x] Notification. *(2 unit files/13 tests passed: D-12 Auth-event exclusion, HTML escaping, self-share skip, opt-out SKIPPED, duplicate protection, retry/DLQ, ownership auth, HTTP routes.)*
 - [ ] Reporting.
 - [ ] Frontend.
 
