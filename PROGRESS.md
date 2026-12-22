@@ -100,7 +100,7 @@ messaging, or external email providers.
 | Album Service | Mahlet | **Not started** *(placeholder only)* |
 | Comment Service | Mahlet | **Not started** *(placeholder only)* |
 | Sharing Service | Mahlet | **Not started** *(placeholder only)* |
-| Media Service | Meaza | **Not started** *(placeholder only)* |
+| Media Service | Meaza | **In progress (code, unit tests & build verified)** — implementation, Prisma schema/migration SQL, MinIO adapter & least-privilege policies, outbox publisher, Dockerfile/Compose wiring, README, and 21/21 unit tests passing; live Docker/DB/MinIO integration verification pending |
 | Image Processing Worker | Meaza | **In progress (code, Sharp unit tests & build verified)** — RabbitMQ-primary consumer (D-10), retry/DLQ topology, Sharp WebP pipeline (`thumbnail` 320px / `display` 1600px, EXIF stripped), MinIO worker adapter, authenticated internal callback client, Dockerfile, README, and 11/11 unit tests passing; live Docker/RabbitMQ/MinIO integration pending |
 | Notification Service | Meaza | **In progress (code, unit tests & build verified)** — RabbitMQ domain consumers (D-12 non-duplicating Auth emails), retry/DLQ topology, Mailpit SMTP mailer with escaped HTML/text templates, notification history/status, own-scope REST API, Dockerfile, README, and 13/13 unit tests passing; live Docker/DB/Mailpit integration pending |
 | Reporting Service | Meaza | **In progress (code, unit tests & build verified)** — RabbitMQ event consumers for 6 exchanges, retry/DLQ topology, idempotent read-model projections (`reporting_db`), user-scoped REST API (D-14), Dockerfile, README, and 9/9 unit tests passing; live Docker/DB/RabbitMQ integration pending |
@@ -419,25 +419,25 @@ Gateway. Branch naming and commit conventions: see
 
 Branch: `feature/media-service`
 
-- [ ] Service setup.
-- [ ] Database schema and migration.
-- [ ] Image upload.
-- [ ] Image metadata.
-- [ ] MinIO integration.
-- [ ] Image retrieval.
-- [ ] Image deletion.
-- [ ] File validation.
-- [ ] File size restrictions.
-- [ ] Authentication integration.
-- [ ] Authorization.
-- [ ] RabbitMQ event publishing.
-- [ ] REST API endpoints.
-- [ ] Validation.
-- [ ] Error handling.
-- [ ] Unit tests.
-- [ ] Integration tests.
-- [ ] Docker integration.
-- [ ] Documentation.
+- [x] Service setup. *(Layered Express 5 + strict TS structure, config, health/readiness endpoints, logger, error handling, graceful shutdown.)*
+- [ ] Database schema and migration. *(Schema, initial migration SQL, and `setup-test-db.mjs` created; live apply against `media_db` / `media_db_test` pending Docker stack.)*
+- [x] Image upload. *(Multipart upload endpoint with magic-byte validation, MinIO write, atomic DB + outbox persistence, orphan object compensation.)*
+- [x] Image metadata. *(Persists dimensions, checksum, MIME, object keys, sanitized display filename, processing status, variants — no binaries in DB.)*
+- [ ] MinIO integration. *(S3 adapter with `forcePathStyle: true` and least-privilege `media_service` / `image_worker` policies created; live MinIO verification pending Docker stack.)*
+- [x] Image retrieval. *(Paginated listing, metadata endpoint, and authorized streaming content endpoint with optional `?variant=thumbnail|display`.)*
+- [x] Image deletion. *(Owner-only soft-delete tombstone, `media.deleted` outbox event, and idempotent MinIO object deletion.)*
+- [x] File validation. *(Magic-byte sniffing + PNG/JPEG/WebP header dimension parsing; rejects SVG/HTML/malformed/decompression-bomb files.)*
+- [x] File size restrictions. *(20 MB `MAX_UPLOAD_BYTES` limit enforced by Multer and validator, returning `413 PAYLOAD_TOO_LARGE`.)*
+- [x] Authentication integration. *(HS256 JWT verification matching `auth-service` baseline; dedicated `INTERNAL_CALLBACK_TOKEN` with `timingSafeEqual` for Worker callbacks.)*
+- [x] Authorization. *(Owner-only writes/deletes; non-owner reads fail closed via pluggable Sharing Service client.)*
+- [x] RabbitMQ event publishing. *(Transactional outbox `media_outbox_events` with `FOR UPDATE SKIP LOCKED`, `lock_token` fencing, confirm-channel publisher, retry/backoff for `media.events`.)*
+- [x] REST API endpoints. *(`POST/GET /api/v1/media-items`, `GET /api/v1/media-items/:mediaId`, `GET .../content`, `DELETE ...`, internal callback `POST /internal/v1/media-items/:mediaId/processing-results`, `/health`, `/health/ready`.)*
+- [x] Validation. *(Strict Zod 4 schemas for params, query, body, and internal worker callback payload.)*
+- [x] Error handling. *(Centralized safe error handler mapping Multer, body-parser, validation, and operational `AppError` codes.)*
+- [x] Unit tests. *(4 files, 21/21 tests passing: `http-routes`, `media-service`, `image-validator`, `outbox-envelope`.)*
+- [ ] Integration tests. *(Written in `tests/integration/media-flow.test.ts`; pending live Docker stack to run against `media_db_test` + MinIO.)*
+- [ ] Docker integration. *(Multi-stage non-root `Dockerfile`, `media-service-migrate` + `media-service` Compose entries, and MinIO init policies validated with `docker compose config --quiet`; live container build/start/healthcheck pending Docker Hub pulls.)*
+- [x] Documentation. *(`services/media-service/README.md` complete; `.env.example` updated.)*
 
 ### B2. Image Processing Worker
 
@@ -793,36 +793,36 @@ Implementation task lists also appear in the workstream sections above; both mus
 - **Purpose:** Photo upload intake, media metadata, MinIO object storage integration, retrieval/deletion, processing job requests, and media events.
 - **Dependencies:** `media_db`, MinIO (`photo-gallery` bucket; service-specific credentials/policies TBD), auth/JWT validation, Album Service references (IDs), RabbitMQ event bus for processing/notifications/reporting, image-processing worker, API Gateway (later).
 - **Implementation checklist:**
-  - [ ] Service setup.
-  - [ ] Image upload and metadata handling.
-  - [ ] MinIO integration (originals/object keys, path-style config, region/bucket env).
-  - [ ] Image retrieval and deletion.
-  - [ ] File validation (MIME/content/format, not extension only) and file size restrictions.
-  - [ ] Authentication integration and authorization.
-  - [ ] RabbitMQ event publishing.
-  - [ ] Validation, error handling.
+  - [x] Service setup.
+  - [x] Image upload and metadata handling.
+  - [ ] MinIO integration (originals/object keys, path-style config, region/bucket env). *(Adapter and least-privilege policies written; live verification pending Docker.)*
+  - [x] Image retrieval and deletion.
+  - [x] File validation (MIME/content/format, not extension only) and file size restrictions.
+  - [x] Authentication integration and authorization.
+  - [x] RabbitMQ event publishing. *(Transactional outbox dispatcher implemented; live broker publish test pending Docker.)*
+  - [x] Validation, error handling.
 - **Database checklist:**
-  - [ ] Prisma schema and migration owned by `media_service` in `media_db` (metadata + object keys only, no binaries).
-  - [ ] No cross-service DB access/foreign keys; owner/album references by ID.
-  - [ ] Isolated test database/migrations.
+  - [ ] Prisma schema and migration owned by `media_service` in `media_db` (metadata + object keys only, no binaries). *(Schema and migration SQL written; live migrate deploy pending Docker.)*
+  - [x] No cross-service DB access/foreign keys; owner/album references by ID.
+  - [ ] Isolated test database/migrations. *(`setup-test-db.mjs` and `.env.test.example` created; live DB creation pending Docker.)*
 - **API checklist:**
-  - [ ] REST endpoints for upload, metadata/listing, retrieval, deletion (and processing status as designed).
-  - [ ] Upload size limits, status/error envelopes.
+  - [x] REST endpoints for upload, metadata/listing, retrieval, deletion (and processing status as designed).
+  - [x] Upload size limits, status/error envelopes.
 - **Security checklist:**
-  - [ ] JWT auth + ownership/authorization.
-  - [ ] Upload security: MIME/magic-byte validation, size caps, filename/object-key sanitization, no path traversal, safe content disposition.
-  - [ ] MinIO private bucket/least-privilege credentials; no public bucket access.
-  - [ ] Validation/safe errors/no-secret logging.
+  - [x] JWT auth + ownership/authorization.
+  - [x] Upload security: MIME/magic-byte validation, size caps, filename/object-key sanitization, no path traversal, safe content disposition.
+  - [ ] MinIO private bucket/least-privilege credentials; no public bucket access. *(Policies `media-service-policy.json` and `image-worker-policy.json` created and wired into `minio-init`; live test pending Docker.)*
+  - [x] Validation/safe errors/no-secret logging.
 - **Testing checklist:**
-  - [ ] Unit tests (validation, service rules).
-  - [ ] Integration tests (real `media_db`, MinIO, RabbitMQ; upload/retrieve/delete and invalid files).
-  - [ ] Typecheck, lint, build.
+  - [x] Unit tests (validation, service rules). *(4 files, 21/21 passing.)*
+  - [ ] Integration tests (real `media_db`, MinIO, RabbitMQ; upload/retrieve/delete and invalid files). *(Test file written; pending live Docker stack.)*
+  - [x] Typecheck, lint, build. *(`prisma generate`, `tsc`, `eslint .`, `npm run build` all pass.)*
 - **Docker integration checklist:**
-  - [ ] Dockerfile (non-root, multi-stage).
-  - [ ] Compose service + migrator + healthcheck + MinIO env (coordinate shared compose).
+  - [x] Dockerfile (non-root, multi-stage).
+  - [ ] Compose service + migrator + healthcheck + MinIO env (coordinate shared compose). *(Added to `docker-compose.yml` and `config --quiet` passed; live container build/healthcheck pending Docker Hub pulls.)*
 - **Documentation checklist:**
-  - [ ] `services/media-service/README.md` (endpoints, upload constraints, env, MinIO config, events).
-  - [ ] `.env.example`/root README update coordinated; document MinIO credential approach.
+  - [x] `services/media-service/README.md` (endpoints, upload constraints, env, MinIO config, events).
+  - [x] `.env.example`/root README update coordinated; document MinIO credential approach. *(`.env.example` updated; root README update planned with integration.)*
 - **Completion criteria:** Upload/retrieval/deletion verified with MinIO and metadata stored in `media_db`; upload security tested; events published; tests/typecheck/lint/build pass; container healthy in Compose; docs updated; merged to `develop`.
 
 ### 6. Image Processing Worker
@@ -1086,7 +1086,7 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 - [x] Authentication. *(12 unit files/64 tests passed; includes password, JWT, tokens, email, validators, authenticate middleware, config, templates, outbox envelope/backoff/sanitizer, confirm-channel publisher, dispatcher lifecycle/retries/fencing.)*
 - [ ] User/Profile.
 - [ ] Album.
-- [ ] Media.
+- [x] Media. *(4 unit files/21 tests passed: HTTP routes/security, MediaService rules, image validator/object keys, outbox envelope/retry.)*
 - [x] Image Processing Worker. *(3 unit files/11 tests passed: Sharp resizing/EXIF stripping/format validation, handler retry/DLQ/permanent error logic, backoff & object-key helpers.)*
 - [ ] Comment.
 - [ ] Sharing.
