@@ -1,13 +1,13 @@
 /**
- * Verified Auth Service event contract definitions (Part 1 preparation).
+ * Verified Auth Service event contract definitions.
  *
  * These types mirror the current Auth Service publisher and shared contract so
  * the Part 2 RabbitMQ consumer can validate envelopes/payloads without
- * importing another service's source. No consumer is implemented in Part 1,
- * and no placeholder consumer acknowledges messages.
+ * importing another service's source.
  *
- * Part 2 will consume only `auth.user.registered` and
- * `auth.user.email_verified`. The reserved
+ * The consumer processes only `auth.user.registered` and
+ * `auth.user.email_verified`. Other well-formed version-1 Auth events on the
+ * `auth.user.#` binding are acknowledged and ignored. The reserved
  * `auth.user.account_status_changed` event is intentionally neither defined
  * for emission nor consumed.
  */

@@ -1,4 +1,5 @@
 import { config } from '../config';
+import { authEventsConsumer } from '../consumers/auth-events.consumer';
 import { prisma } from '../lib/prisma';
 import { redis } from '../lib/redis';
 
@@ -7,18 +8,20 @@ export interface ReadinessReport {
   checks: {
     database: 'up' | 'down';
     redis?: 'up' | 'down';
+    rabbitmq: 'up' | 'down';
   };
 }
 
 /**
- * Readiness probe: verifies the User Service's own PostgreSQL database and
- * Redis when Redis-backed rate limiting is enabled. Returns only up/down flags
- * — never connection strings or error details — so the endpoint is safe to
- * expose to orchestrators. RabbitMQ consumer readiness will be added in Part 2.
+ * Readiness probe: verifies this service's PostgreSQL database, Redis when
+ * rate limiting is enabled, and the RabbitMQ Auth event consumer state.
+ * Returns only up/down flags — never connection strings or error details — so
+ * the endpoint is safe to expose to orchestrators.
  */
 export async function checkReadiness(): Promise<ReadinessReport> {
   const checks: ReadinessReport['checks'] = {
     database: 'down',
+    rabbitmq: authEventsConsumer.isReady() ? 'up' : 'down',
   };
 
   try {
@@ -43,7 +46,10 @@ export async function checkReadiness(): Promise<ReadinessReport> {
   }
 
   return {
-    ready: checks.database === 'up' && isRedisReady,
+    ready:
+      checks.database === 'up' &&
+      isRedisReady &&
+      checks.rabbitmq === 'up',
     checks,
   };
 }

@@ -6,6 +6,7 @@ const validEnv: NodeJS.ProcessEnv = {
   DATABASE_URL: 'postgresql://user_service:secret@localhost:5436/user_db?schema=public',
   JWT_SECRET: 'test-secret-that-is-longer-than-thirty-two-characters',
   REDIS_PASSWORD: 'redis-secret',
+  RABBITMQ_URL: 'amqp://photo_gallery:rabbit-secret@localhost:5672',
 };
 
 describe('User Service loadConfig', () => {
@@ -25,6 +26,11 @@ describe('User Service loadConfig', () => {
     expect(config.RATE_LIMIT_WINDOW_MS).toBe(900000);
     expect(config.RATE_LIMIT_READ_MAX).toBe(120);
     expect(config.RATE_LIMIT_WRITE_MAX).toBe(30);
+    expect(config.RABBITMQ_URL).toBe('amqp://photo_gallery:rabbit-secret@localhost:5672');
+    expect(config.CONSUMER_PREFETCH).toBe(10);
+    expect(config.CONSUMER_MAX_RETRIES).toBe(5);
+    expect(config.CONSUMER_RETRY_BASE_MS).toBe(1000);
+    expect(config.CONSUMER_RETRY_MAX_MS).toBe(600000);
     expect(config.CORS_ORIGINS).toBe('http://localhost:3000');
     expect(config.corsOrigins).toEqual(['http://localhost:3000']);
   });
@@ -62,6 +68,11 @@ describe('User Service loadConfig', () => {
     expect(message).toContain('JWT_SECRET');
     expect(message).not.toContain(shortSecret);
     expect(() => loadConfig({ ...validEnv, REDIS_PASSWORD: '' })).toThrow(/REDIS_PASSWORD/);
+    const { RABBITMQ_URL: _rabbitUrl, ...withoutRabbit } = validEnv;
+    expect(() => loadConfig(withoutRabbit)).toThrow(/RABBITMQ_URL/);
+    expect(() => loadConfig({ ...validEnv, RABBITMQ_URL: 'http://localhost:5672' })).toThrow(
+      /RABBITMQ_URL/,
+    );
   });
 
   it('only allows the service-owned database name (user_db in dev/prod, exact user_db_test in test)', () => {
@@ -103,5 +114,32 @@ describe('User Service loadConfig', () => {
     expect(() => loadConfig({ ...validEnv, RATE_LIMIT_ENABLED: 'yes' })).toThrow(/RATE_LIMIT_ENABLED/);
     expect(() => loadConfig({ ...validEnv, RATE_LIMIT_READ_MAX: '0' })).toThrow(/RATE_LIMIT_READ_MAX/);
     expect(() => loadConfig({ ...validEnv, TRUST_PROXY: '1' })).toThrow(/TRUST_PROXY/);
+    expect(() => loadConfig({ ...validEnv, CONSUMER_PREFETCH: '0' })).toThrow(/CONSUMER_PREFETCH/);
+    expect(() => loadConfig({ ...validEnv, CONSUMER_PREFETCH: '51' })).toThrow(/CONSUMER_PREFETCH/);
+    expect(() => loadConfig({ ...validEnv, CONSUMER_MAX_RETRIES: '-1' })).toThrow(/CONSUMER_MAX_RETRIES/);
+    expect(() => loadConfig({ ...validEnv, CONSUMER_MAX_RETRIES: '11' })).toThrow(/CONSUMER_MAX_RETRIES/);
+    expect(() => loadConfig({ ...validEnv, CONSUMER_RETRY_BASE_MS: '99' })).toThrow(
+      /CONSUMER_RETRY_BASE_MS/,
+    );
+    expect(() => loadConfig({ ...validEnv, CONSUMER_RETRY_MAX_MS: '499' })).toThrow(
+      /CONSUMER_RETRY_MAX_MS/,
+    );
+  });
+
+  it('accepts amqps and overrides bounded consumer settings', () => {
+    const config = loadConfig({
+      ...validEnv,
+      RABBITMQ_URL: 'amqps://user:secret@rabbit.example:5671/vhost',
+      CONSUMER_PREFETCH: '25',
+      CONSUMER_MAX_RETRIES: '3',
+      CONSUMER_RETRY_BASE_MS: '2000',
+      CONSUMER_RETRY_MAX_MS: '120000',
+    });
+
+    expect(config.RABBITMQ_URL).toBe('amqps://user:secret@rabbit.example:5671/vhost');
+    expect(config.CONSUMER_PREFETCH).toBe(25);
+    expect(config.CONSUMER_MAX_RETRIES).toBe(3);
+    expect(config.CONSUMER_RETRY_BASE_MS).toBe(2000);
+    expect(config.CONSUMER_RETRY_MAX_MS).toBe(120000);
   });
 });

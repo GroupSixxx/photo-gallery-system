@@ -11,7 +11,7 @@ import dotenv from 'dotenv';
  */
 dotenv.config({ path: path.resolve(process.cwd(), '.env.test'), quiet: true });
 
-const requiredVariables = ['DATABASE_URL', 'JWT_SECRET', 'REDIS_PASSWORD'];
+const requiredVariables = ['DATABASE_URL', 'JWT_SECRET', 'REDIS_PASSWORD', 'RABBITMQ_URL'];
 const missing = requiredVariables.filter((name) => !process.env[name]);
 
 if (missing.length > 0) {
