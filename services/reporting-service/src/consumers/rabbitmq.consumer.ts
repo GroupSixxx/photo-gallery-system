@@ -1,0 +1,202 @@
+import * as amqp from 'amqplib';
+import { config } from '../config';
+import { logger } from '../lib/logger';
+import { reportingService } from '../services/reporting.service';
+import {
+  computeRetryDelayMs,
+  getDlqName,
+  getRetryCount,
+  getRetryQueueName,
+} from '../utils/retry';
+
+type AmqpConnection = Awaited<ReturnType<typeof amqp.connect>>;
+type AmqpChannel = Awaited<ReturnType<AmqpConnection['createConfirmChannel']>>;
+
+interface QueueBinding {
+  exchange: string;
+  queue: string;
+  routingKeys: string[];
+}
+
+const SUBSCRIPTIONS: QueueBinding[] = [
+  { exchange: 'auth.events', queue: 'q.reporting-service.auth-events', routingKeys: ['auth.user.#'] },
+  { exchange: 'album.events', queue: 'q.reporting-service.album-events', routingKeys: ['album.created', 'album.deleted'] },
+  {
+    exchange: 'media.events',
+    queue: 'q.reporting-service.media-events',
+    routingKeys: ['media.uploaded', 'media.processing_completed', 'media.processing_failed', 'media.deleted'],
+  },
+  { exchange: 'comment.events', queue: 'q.reporting-service.comment-events', routingKeys: ['comment.created', 'comment.deleted'] },
+  { exchange: 'sharing.events', queue: 'q.reporting-service.sharing-events', routingKeys: ['sharing.created', 'sharing.revoked'] },
+  { exchange: 'notification.events', queue: 'q.reporting-service.notification-events', routingKeys: ['notification.sent', 'notification.failed'] },
+];
+
+export class ReportingConsumer {
+  private connection: AmqpConnection | null = null;
+  private channel: AmqpChannel | null = null;
+  private consumerTags: string[] = [];
+  private stopping = false;
+  private inFlight = 0;
+
+  isReady(): boolean {
+    return this.channel !== null;
+  }
+
+  async start(): Promise<void> {
+    this.stopping = false;
+    const conn = await amqp.connect(config.RABBITMQ_URL, { timeout: 10_000 });
+    const ch = await conn.createConfirmChannel();
+
+    conn.on('error', (error: Error) => logger.warn('RabbitMQ connection error', { reason: error.message }));
+    conn.on('close', () => {
+      this.channel = null;
+      if (!this.stopping) logger.warn('RabbitMQ connection closed unexpectedly');
+    });
+
+    await ch.prefetch(config.CONSUMER_PREFETCH);
+    this.connection = conn;
+    this.channel = ch;
+    this.consumerTags = [];
+
+    for (const sub of SUBSCRIPTIONS) {
+      await ch.assertExchange(sub.exchange, 'topic', { durable: true });
+      await ch.assertQueue(getDlqName(sub.queue), { durable: true });
+      await ch.assertQueue(sub.queue, { durable: true });
+      for (const rk of sub.routingKeys) {
+        await ch.bindQueue(sub.queue, sub.exchange, rk);
+      }
+      for (let attempt = 1; attempt <= config.CONSUMER_MAX_RETRIES; attempt += 1) {
+        await ch.assertQueue(getRetryQueueName(sub.queue, attempt), {
+          durable: true,
+          arguments: {
+            'x-dead-letter-exchange': '',
+            'x-dead-letter-routing-key': sub.queue,
+          },
+        });
+      }
+
+      const consumed = await ch.consume(
+        sub.queue,
+        (msg) => {
+          if (!msg) return;
+          this.inFlight += 1;
+          void this.onMessage(ch, sub.queue, msg).finally(() => {
+            this.inFlight -= 1;
+          });
+        },
+        { noAck: false },
+      );
+      this.consumerTags.push(consumed.consumerTag);
+    }
+
+    logger.info('Reporting consumers active', { queues: SUBSCRIPTIONS.map((s) => s.queue) });
+  }
+
+  private async onMessage(ch: AmqpChannel, mainQueue: string, msg: amqp.ConsumeMessage): Promise<void> {
+    const retryCount = getRetryCount(msg.properties.headers as Record<string, unknown> | undefined);
+    const decision = await reportingService.ingestEvent(
+      msg.content,
+      retryCount,
+      config.CONSUMER_MAX_RETRIES,
+    );
+
+    try {
+      if (decision.action === 'ack') {
+        ch.ack(msg);
+        return;
+      }
+      if (decision.action === 'retry') {
+        const nextRetry = retryCount + 1;
+        const delayMs = computeRetryDelayMs(nextRetry, {
+          baseMs: config.CONSUMER_RETRY_BASE_MS,
+          maxMs: config.CONSUMER_RETRY_MAX_MS,
+        });
+        await this.sendConfirmed(ch, getRetryQueueName(mainQueue, nextRetry), msg.content, {
+          persistent: true,
+          contentType: 'application/json',
+          messageId: msg.properties.messageId,
+          correlationId: msg.properties.correlationId,
+          expiration: String(delayMs),
+          headers: {
+            ...(msg.properties.headers ?? {}),
+            'x-retry-count': nextRetry,
+            'x-last-error-code': decision.reasonCode,
+          },
+        });
+        ch.ack(msg);
+        return;
+      }
+      await this.sendConfirmed(ch, getDlqName(mainQueue), msg.content, {
+        persistent: true,
+        contentType: 'application/json',
+        messageId: msg.properties.messageId,
+        correlationId: msg.properties.correlationId,
+        headers: {
+          ...(msg.properties.headers ?? {}),
+          'x-dlq-reason-code': decision.reasonCode,
+          'x-dlq-at': new Date().toISOString(),
+        },
+      });
+      ch.ack(msg);
+    } catch (error) {
+      logger.error('Failed to route reporting message', {
+        queue: mainQueue,
+        reason: error instanceof Error ? error.message : 'unknown',
+      });
+      try {
+        ch.nack(msg, false, true);
+      } catch {
+        // Channel closed.
+      }
+    }
+  }
+
+  private sendConfirmed(
+    ch: AmqpChannel,
+    queue: string,
+    body: Buffer,
+    options: amqp.Options.Publish,
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      ch.sendToQueue(queue, body, options, (err) => (err ? reject(err) : resolve()));
+    });
+  }
+
+  async stop(timeoutMs = 15_000): Promise<void> {
+    this.stopping = true;
+    const ch = this.channel;
+    const conn = this.connection;
+    if (ch) {
+      for (const tag of this.consumerTags) {
+        try {
+          await ch.cancel(tag);
+        } catch {
+          // Ignore already closed.
+        }
+      }
+    }
+    const deadline = Date.now() + timeoutMs;
+    while (this.inFlight > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (ch) {
+      try {
+        await ch.close();
+      } catch {
+        // Ignore already closed.
+      }
+    }
+    if (conn) {
+      try {
+        await conn.close();
+      } catch {
+        // Ignore already closed.
+      }
+    }
+    this.channel = null;
+    this.connection = null;
+    this.consumerTags = [];
+  }
+}
+
+export const reportingConsumer = new ReportingConsumer();

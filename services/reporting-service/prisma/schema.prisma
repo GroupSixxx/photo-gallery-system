@@ -1,0 +1,91 @@
+// Photo Gallery System — Reporting Service database schema.
+// Owned exclusively by `reporting-service` in `reporting_db`.
+// Read-model projections and aggregates built from domain events ONLY.
+// No cross-service foreign keys; no outbound event exchange in v1.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model ProcessedEvent {
+  eventId     String   @id @map("event_id") @db.Uuid
+  eventType   String   @map("event_type") @db.VarChar(128)
+  occurredAt  DateTime @map("occurred_at") @db.Timestamptz(6)
+  processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  @@map("processed_events")
+}
+
+model UserSummaryMetric {
+  userId                String   @id @map("user_id") @db.Uuid
+  albumCount            Int      @default(0) @map("album_count")
+  mediaCount            Int      @default(0) @map("media_count")
+  originalStorageBytes  BigInt   @default(0) @map("original_storage_bytes")
+  variantStorageBytes   BigInt   @default(0) @map("variant_storage_bytes")
+  failedProcessingCount Int      @default(0) @map("failed_processing_count")
+  commentCount          Int      @default(0) @map("comment_count")
+  activeShareCount      Int      @default(0) @map("active_share_count")
+  notificationSentCount Int      @default(0) @map("notification_sent_count")
+  notificationFailCount Int      @default(0) @map("notification_fail_count")
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("user_summary_metrics")
+}
+
+model DailyActivityMetric {
+  id         String @id @default(uuid()) @db.Uuid
+  userId     String @map("user_id") @db.Uuid
+  /// UTC date bucket in YYYY-MM-DD format.
+  dateBucket String @map("date_bucket") @db.Char(10)
+  category   String @db.VarChar(64)
+  count      Int    @default(0)
+
+  @@unique([userId, dateBucket, category], map: "uq_daily_activity_user_date_category")
+  @@index([userId, dateBucket(sort: Desc)], map: "idx_daily_activity_user_date")
+  @@map("daily_activity_metrics")
+}
+
+model AlbumProjection {
+  albumId   String    @id @map("album_id") @db.Uuid
+  ownerId   String    @map("owner_id") @db.Uuid
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([ownerId], map: "idx_album_projections_owner")
+  @@map("album_projections")
+}
+
+model MediaProjection {
+  mediaId          String    @id @map("media_id") @db.Uuid
+  ownerId          String    @map("owner_id") @db.Uuid
+  mimeType         String    @map("mime_type") @db.VarChar(64)
+  sizeBytes        BigInt    @default(0) @map("size_bytes")
+  variantSizeBytes BigInt    @default(0) @map("variant_size_bytes")
+  status           String    @default("PENDING") @db.VarChar(32)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([ownerId, deletedAt], map: "idx_media_projections_owner_active")
+  @@map("media_projections")
+}
+
+model ShareProjection {
+  shareId String  @id @map("share_id") @db.Uuid
+  ownerId String  @map("owner_id") @db.Uuid
+  active  Boolean @default(true)
+
+  @@index([ownerId, active], map: "idx_share_projections_owner_active")
+  @@map("share_projections")
+}
+
+model CommentProjection {
+  commentId String    @id @map("comment_id") @db.Uuid
+  authorId  String    @map("author_id") @db.Uuid
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([authorId], map: "idx_comment_projections_author")
+  @@map("comment_projections")
+}

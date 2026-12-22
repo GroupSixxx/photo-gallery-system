@@ -1,0 +1,72 @@
+// Photo Gallery System — User/Profile Service database schema.
+//
+// This schema is owned exclusively by the User Service and lives in the
+// `user_db` logical database. It MUST NOT reference tables from any other
+// service's database (no cross-service foreign keys). Auth-owned data is only
+// stored as a read-only projection derived from Auth events or verified JWT
+// claims and is never modified through User Service APIs.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Public profile data owned by the User Service.
+model Profile {
+  userId      String   @id @map("user_id") @db.Uuid
+  displayName String?  @map("display_name") @db.VarChar(100)
+  bio         String?  @db.VarChar(500)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  preference UserPreference?
+
+  @@map("profiles")
+}
+
+/// User-owned account preferences. Belongs to the User Service and must never
+/// be used to represent Auth-owned account status or email verification.
+model UserPreference {
+  userId       String   @id @map("user_id") @db.Uuid
+  locale       String   @default("en") @db.VarChar(16)
+  emailEnabled Boolean  @default(true) @map("email_enabled")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  profile Profile @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+/// Read-only projection of Auth-owned identity/contact data. Rows are derived
+/// from verified Auth events (Part 2) and never edited through User Service
+/// endpoints. No passwords, tokens, or credential material may be stored here.
+model AuthUserProjection {
+  userId          String    @id @map("user_id") @db.Uuid
+  email           String    @db.VarChar(254)
+  emailVerified   Boolean   @default(false) @map("email_verified")
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(6)
+  registeredAt    DateTime? @map("registered_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("auth_user_projections")
+}
+
+/// Idempotency ledger for Auth domain events consumed in Part 2. The unique
+/// eventId primary key lets a consumer insert the record and apply its state
+/// change in the same database transaction.
+model ProcessedAuthEvent {
+  eventId      String   @id @map("event_id") @db.Uuid
+  eventType    String   @map("event_type") @db.VarChar(128)
+  eventVersion Int      @map("event_version")
+  userId       String?  @map("user_id") @db.Uuid
+  processedAt  DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  @@index([userId])
+  @@map("processed_auth_events")
+}

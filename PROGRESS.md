@@ -101,9 +101,9 @@ messaging, or external email providers.
 | Comment Service | Mahlet | **Not started** *(placeholder only)* |
 | Sharing Service | Mahlet | **Not started** *(placeholder only)* |
 | Media Service | Meaza | **Not started** *(placeholder only)* |
-| Image Processing Worker | Meaza | **Not started** *(placeholder only)* |
+| Image Processing Worker | Meaza | **In progress (code, Sharp unit tests & build verified)** — RabbitMQ-primary consumer (D-10), retry/DLQ topology, Sharp WebP pipeline (`thumbnail` 320px / `display` 1600px, EXIF stripped), MinIO worker adapter, authenticated internal callback client, Dockerfile, README, and 11/11 unit tests passing; live Docker/RabbitMQ/MinIO integration pending |
 | Notification Service | Meaza | **Not started** *(placeholder only)* |
-| Reporting Service | Meaza | **Not started** *(placeholder only)* |
+| Reporting Service | Meaza | **In progress (code, unit tests & build verified)** — RabbitMQ event consumers for 6 exchanges, retry/DLQ topology, idempotent read-model projections (`reporting_db`), user-scoped REST API (D-14), Dockerfile, README, and 9/9 unit tests passing; live Docker/DB/RabbitMQ integration pending |
 | API Gateway | Meaza | **In progress (hybrid gateway code, Nginx template & tests verified)** — stateless Node `api-gateway` (`4000`) behind Nginx (`8080`, D-01), fresh `X-Request-Id` generation, identity-header stripping, `/internal/*` `404` block, size limits, timeouts, CORS, auth-only route enabled by default, 7/7 tests passing, 0 vulnerabilities; Compose wiring & live Nginx activation pending Docker |
 | Frontend | To be agreed | **Not started** — `client/` contains only placeholder `.gitkeep` files |
 | System Integration | Shared | **Not started** — auth-service event publisher verified in isolation, but no cross-service integrations exist yet |
@@ -443,23 +443,23 @@ Branch: `feature/media-service`
 
 Branch: `feature/image-processing-worker`
 
-- [ ] Worker setup.
-- [ ] RabbitMQ integration.
-- [ ] Redis/BullMQ integration where appropriate.
-- [ ] Sharp integration.
-- [ ] Image resizing.
-- [ ] Thumbnail generation.
-- [ ] Image optimization.
-- [ ] Image format validation.
-- [ ] Processed image storage.
-- [ ] MinIO integration.
-- [ ] Retry handling.
-- [ ] Failure handling.
-- [ ] Duplicate-job handling.
-- [ ] Unit tests.
-- [ ] Integration tests.
-- [ ] Docker integration.
-- [ ] Documentation.
+- [x] Worker setup. *(Strict TS, no DB, no public HTTP API, graceful SIGTERM/SIGINT shutdown, redacted JSON logger.)*
+- [ ] RabbitMQ integration. *(Consumer, durable main queue, `.retry.1..5` TTL/DLX queues, and `.dlq` implemented; live broker verification pending Docker.)*
+- [x] Redis/BullMQ integration where appropriate. *(Decided under D-10: RabbitMQ-primary queue `q.image-processing-worker.media-events` only in v1; no redundant BullMQ dual queue needed.)*
+- [x] Sharp integration. *(Real Sharp `0.33.5` pipeline verified in unit tests; note `npm audit` advisory in `sharp < 0.35.5` for `librsvg` CVE-2026-96889 — SVG rejected, upgrade tracked for security review.)*
+- [x] Image resizing. *(`thumbnail` 320px & `display` 1600px longest edge, `fit: 'inside'`, `withoutEnlargement: true`.)*
+- [x] Thumbnail generation. *(Verified in Sharp unit test outputting 320px-edge WebP.)*
+- [x] Image optimization. *(WebP re-encoding, EXIF auto-orient before metadata/GPS stripping.)*
+- [x] Image format validation. *(Strict allowlist `jpeg`/`png`/`webp`, rejects SVG/corrupt/empty/oversized inputs.)*
+- [x] Processed image storage. *(Deterministic `variants/{ownerId}/{mediaId}/{variant}.webp` keys with path-traversal validation on `originals/*`.)*
+- [ ] MinIO integration. *(Worker-scoped S3 adapter implemented with bounded download; live MinIO test pending Docker.)*
+- [x] Retry handling. *(Bounded exponential backoff + jitter across durable `.retry.1..5` queues; no `nack(requeue=true)` loops.)*
+- [x] Failure handling. *(Permanent vs transient classification; permanent errors report `FAILED` and ack; exhausted retries emit `FAILED` and route to `.dlq`.)*
+- [x] Duplicate-job handling. *(Deterministic variant keys + idempotent `processingRequestId` callback contract.)*
+- [x] Unit tests. *(3 files, 11/11 tests passing: `image-processor`, `process-media-handler`, `retry`.)*
+- [ ] Integration tests. *(Pending live Docker stack for RabbitMQ + MinIO + Media Service E2E.)*
+- [ ] Docker integration. *(Multi-stage non-root `Dockerfile` on `node:24.24.0-bookworm-slim` created; Compose wiring & live build pending Docker Hub pulls and coordination with `feature/media-service`.)*
+- [x] Documentation. *(`workers/image-processing-worker/README.md` complete.)*
 
 ### B3. Notification Service
 
@@ -484,19 +484,19 @@ Branch: `feature/notification-service`
 
 Branch: `feature/reporting-service`
 
-- [ ] Service setup.
-- [ ] Database schema and migration.
-- [ ] Event consumption.
-- [ ] Statistics collection.
-- [ ] Reporting data processing.
-- [ ] Reporting endpoints.
-- [ ] Data aggregation.
-- [ ] Duplicate event handling.
-- [ ] Retry handling.
-- [ ] Unit tests.
-- [ ] Integration tests.
-- [ ] Docker integration.
-- [ ] Documentation.
+- [x] Service setup. *(Layered Express 5 + strict TS, config, health/readiness endpoints, redacted logger, error handling, graceful shutdown.)*
+- [ ] Database schema and migration. *(Schema, initial migration SQL, and `setup-test-db.mjs` created; live apply against `reporting_db` / `reporting_db_test` pending Docker.)*
+- [ ] Event consumption. *(Durable consumers for `auth`, `album`, `media`, `comment`, `sharing`, `notification` exchanges with `.retry.1..5` + `.dlq` implemented; live broker verification pending Docker.)*
+- [x] Statistics collection. *(Per-user `user_summary_metrics` and UTC `daily_activity_metrics` projections with non-negative guards.)*
+- [x] Reporting data processing. *(Symmetric create/delete/revoke projection handlers for albums, media/variants, comments, shares, notifications.)*
+- [x] Reporting endpoints. *(`GET /api/v1/reports/summary`, `/activity`, `/storage` strictly scoped to authenticated user per D-14; no admin endpoints.)*
+- [x] Data aggregation. *(Original/variant/total storage bytes, counts by MIME type and processing status, date-filtered activity pagination.)*
+- [x] Duplicate event handling. *(Atomic `processed_events` (`event_id`) deduplication inside every projection transaction.)*
+- [x] Retry handling. *(Bounded exponential backoff + jitter across `.retry.1..5` and final `.dlq` for malformed events or exhausted DB errors.)*
+- [x] Unit tests. *(2 files, 9/9 tests passing: `reporting-events`, `http-routes`.)*
+- [ ] Integration tests. *(Pending live Docker stack for `reporting_db_test` + RabbitMQ.)*
+- [ ] Docker integration. *(Multi-stage non-root `Dockerfile` created; Compose wiring & live build pending Docker.)*
+- [x] Documentation. *(`services/reporting-service/README.md` complete.)*
 
 ### B5. API Gateway
 
@@ -832,33 +832,33 @@ Implementation task lists also appear in the workstream sections above; both mus
 - **Purpose:** Background processor consuming image-processing work (via RabbitMQ events and/or BullMQ jobs) and using Sharp to generate thumbnails/display variants, optimize images, store derivatives in MinIO, and report completion/failure.
 - **Dependencies:** Redis + BullMQ (Redis configured `noeviction`), RabbitMQ, MinIO, Sharp, Media Service contracts/status updates, `workers/image-processing-worker/` directory (placeholder only).
 - **Implementation checklist:**
-  - [ ] Worker setup.
-  - [ ] RabbitMQ integration.
-  - [ ] Redis/BullMQ integration where appropriate.
-  - [ ] Sharp integration, resizing, thumbnail generation, optimization, format validation.
-  - [ ] Processed image storage in MinIO.
-  - [ ] Retry handling, failure handling, duplicate-job handling.
+  - [x] Worker setup.
+  - [ ] RabbitMQ integration. *(Consumer and retry/DLQ topology implemented; live broker verification pending Docker.)*
+  - [x] Redis/BullMQ integration where appropriate. *(D-10: RabbitMQ-primary in v1; no redundant BullMQ dual queue.)*
+  - [x] Sharp integration, resizing, thumbnail generation, optimization, format validation.
+  - [x] Processed image storage in MinIO. *(Deterministic variant upload adapter implemented; live MinIO test pending Docker.)*
+  - [x] Retry handling, failure handling, duplicate-job handling.
 - **Database checklist:**
   - [x] No dedicated database required (worker owns no logical DB; Media Service owns metadata) — documented boundary.
-  - [ ] If any state/cache is introduced, document and keep outside other services' DBs.
+  - [x] If any state/cache is introduced, document and keep outside other services' DBs. *(Stateless worker; no DB or cache state introduced.)*
 - **API checklist:**
   - [x] No public REST API planned (background worker) — internal job/event handlers only.
-  - [ ] Define/document job and event payload contracts and status callbacks/events.
+  - [x] Define/document job and event payload contracts and status callbacks/events. *(Documented in `workers/image-processing-worker/README.md` and enforced via Zod schema.)*
 - **Security checklist:**
-  - [ ] Validate incoming job/event payloads and image formats.
-  - [ ] Decompression-bomb/resource limits, Sharp safety settings, no arbitrary file paths.
-  - [ ] MinIO least-privilege access; no secrets in logs.
-  - [ ] Container runs unprivileged; queue/event input treated as untrusted.
+  - [x] Validate incoming job/event payloads and image formats.
+  - [x] Decompression-bomb/resource limits, Sharp safety settings, no arbitrary file paths.
+  - [ ] MinIO least-privilege access; no secrets in logs. *(Worker adapter + log redaction ready; live verification with `image_worker` MinIO policy pending Docker.)*
+  - [x] Container runs unprivileged; queue/event input treated as untrusted. *(`USER node` in `Dockerfile`.)*
 - **Testing checklist:**
-  - [ ] Unit tests (image transforms, validation, retry logic).
-  - [ ] Integration tests (real Redis/BullMQ, RabbitMQ, MinIO, sample images; failure/retry/duplicate scenarios).
-  - [ ] Typecheck, lint, build.
+  - [x] Unit tests (image transforms, validation, retry logic). *(3 files, 11/11 passing.)*
+  - [ ] Integration tests (real Redis/BullMQ, RabbitMQ, MinIO, sample images; failure/retry/duplicate scenarios). *(Pending live Docker stack.)*
+  - [x] Typecheck, lint, build. *(`tsc`, `eslint .`, `npm run build` all pass.)*
 - **Docker integration checklist:**
-  - [ ] Dockerfile (Sharp-compatible image, non-root, multi-stage; coordinate platform/engine).
-  - [ ] Compose worker service + dependencies/healthcheck (coordinate shared compose).
+  - [x] Dockerfile (Sharp-compatible image, non-root, multi-stage; coordinate platform/engine).
+  - [ ] Compose worker service + dependencies/healthcheck (coordinate shared compose). *(Pending Docker stack + coordination with `feature/media-service`.)*
 - **Documentation checklist:**
-  - [ ] `workers/image-processing-worker/README.md` (jobs, events, variants, env, failure behavior).
-  - [ ] Update event documentation and root README (coordinated).
+  - [x] `workers/image-processing-worker/README.md` (jobs, events, variants, env, failure behavior).
+  - [ ] Update event documentation and root README (coordinated). *(Pending integration.)*
 - **Completion criteria:** End-to-end processing of uploaded images verified with real Sharp/MinIO/Redis/RabbitMQ; variants stored and events/status emitted; retry/failure/duplicate handling tested; docs/typecheck/lint/build complete; container healthy in Compose; merged to `develop`.
 
 ### 7. Comment Service
@@ -975,31 +975,31 @@ Implementation task lists also appear in the workstream sections above; both mus
 - **Purpose:** Consume domain events into read-only projections and expose reporting/stats endpoints (storage usage, uploads, engagement) from its own `reporting_db`.
 - **Dependencies:** `reporting_db`, RabbitMQ consumers and event contracts from auth/user/album/media/comment/sharing, API Gateway (later).
 - **Implementation checklist:**
-  - [ ] Service setup.
-  - [ ] Event consumption.
-  - [ ] Statistics collection and reporting data processing.
-  - [ ] Reporting endpoints and data aggregation.
-  - [ ] Duplicate event handling and retry handling.
+  - [x] Service setup.
+  - [x] Event consumption. *(Live broker verification pending Docker.)*
+  - [x] Statistics collection and reporting data processing.
+  - [x] Reporting endpoints and data aggregation.
+  - [x] Duplicate event handling and retry handling.
 - **Database checklist:**
-  - [ ] Prisma schema and migration owned by `reporting_service` in `reporting_db` (projections/aggregates).
-  - [ ] No cross-service DB access/foreign keys.
-  - [ ] Isolated test database/migrations.
+  - [ ] Prisma schema and migration owned by `reporting_service` in `reporting_db` (projections/aggregates). *(Schema and migration SQL written; live migrate deploy pending Docker.)*
+  - [x] No cross-service DB access/foreign keys.
+  - [ ] Isolated test database/migrations. *(`setup-test-db.mjs` and `.env.test.example` created; live DB creation pending Docker.)*
 - **API checklist:**
-  - [ ] REST reporting endpoints with consistent validation/error envelopes and pagination/date filters as designed.
+  - [x] REST reporting endpoints with consistent validation/error envelopes and pagination/date filters as designed.
 - **Security checklist:**
-  - [ ] JWT auth/authorization on reporting endpoints (as defined).
-  - [ ] Validate event payloads; safe aggregation and error responses; no secret logging.
-  - [ ] Rate limits/headers per standards; read-only behavior within owned DB.
+  - [x] JWT auth/authorization on reporting endpoints (as defined). *(User-owned scope only per D-14.)*
+  - [x] Validate event payloads; safe aggregation and error responses; no secret logging.
+  - [x] Rate limits/headers per standards; read-only behavior within owned DB. *(Helmet/CORS/strict validation implemented; gateway rate limits in Phase 5.)*
 - **Testing checklist:**
-  - [ ] Unit tests (projection/aggregation logic).
-  - [ ] Integration tests (real `reporting_db`, RabbitMQ consumer with duplicates/retries).
-  - [ ] Typecheck, lint, build.
+  - [x] Unit tests (projection/aggregation logic). *(2 files, 9/9 passing.)*
+  - [ ] Integration tests (real `reporting_db`, RabbitMQ consumer with duplicates/retries). *(Pending live Docker stack.)*
+  - [x] Typecheck, lint, build. *(`prisma generate`, `tsc`, `eslint .`, `npm run build` all pass.)*
 - **Docker integration checklist:**
-  - [ ] Dockerfile (multi-stage, non-root).
-  - [ ] Compose service + migrator + healthcheck + RabbitMQ dependency (coordinate shared compose).
+  - [x] Dockerfile (multi-stage, non-root).
+  - [ ] Compose service + migrator + healthcheck + RabbitMQ dependency (coordinate shared compose). *(Pending Docker + shared compose coordination.)*
 - **Documentation checklist:**
-  - [ ] `services/reporting-service/README.md` (consumed events, metrics/endpoints, examples, env).
-  - [ ] Event catalog/root docs updates coordinated.
+  - [x] `services/reporting-service/README.md` (consumed events, metrics/endpoints, examples, env).
+  - [ ] Event catalog/root docs updates coordinated. *(Pending integration.)*
 - **Completion criteria:** Projections updated from real events with duplicate handling verified; reporting endpoints return correct aggregates; tests/typecheck/lint/build pass; container healthy; docs updated; merged to `develop`.
 
 ---
@@ -1087,11 +1087,11 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 - [ ] User/Profile.
 - [ ] Album.
 - [ ] Media.
-- [ ] Image Processing Worker.
+- [x] Image Processing Worker. *(3 unit files/11 tests passed: Sharp resizing/EXIF stripping/format validation, handler retry/DLQ/permanent error logic, backoff & object-key helpers.)*
 - [ ] Comment.
 - [ ] Sharing.
 - [ ] Notification.
-- [ ] Reporting.
+- [x] Reporting. *(2 unit files/9 tests passed: duplicate ack, wildcard ignore, malformed JSON/version DLQ, DB retry/DLQ, UTC date bucket, HTTP auth/validation/404.)*
 - [ ] Frontend.
 
 ### Integration Testing
