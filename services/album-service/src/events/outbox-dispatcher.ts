@@ -28,6 +28,7 @@ export interface OutboxDispatcherSettings {
   retentionDays: number;
   cleanupIntervalMs: number;
   cleanupMaxBatches: number;
+  cleanupBudgetMs: number;
 }
 
 export interface OutboxEventPublisher {
@@ -50,6 +51,10 @@ export interface OutboxCycleResult {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 const DEFAULT_CLEANUP_MAX_BATCHES = 50;
+// Maximum wall-clock time spent on a single retention cleanup cycle. When
+// exceeded the cycle stops early and the timer is left untouched so the next
+// poll interval resumes from where it left off.
+const DEFAULT_CLEANUP_BUDGET_MS = 30_000;
 const WORKER_ID_MAX_LENGTH = 128;
 
 export function defaultOutboxSettings(): OutboxDispatcherSettings {
@@ -64,6 +69,7 @@ export function defaultOutboxSettings(): OutboxDispatcherSettings {
     retentionDays: config.OUTBOX_RETENTION_DAYS,
     cleanupIntervalMs: CLEANUP_INTERVAL_MS,
     cleanupMaxBatches: DEFAULT_CLEANUP_MAX_BATCHES,
+    cleanupBudgetMs: DEFAULT_CLEANUP_BUDGET_MS,
   };
 }
 
@@ -208,12 +214,22 @@ export class OutboxDispatcher {
     const currentMs = this.clock().getTime();
     if (currentMs - this.lastCleanupMs >= this.settings.cleanupIntervalMs) {
       const cutoff = new Date(currentMs - this.settings.retentionDays * DAY_MS);
+      const budgetDeadlineMs = currentMs + this.settings.cleanupBudgetMs;
+      let interrupted = false;
       try {
         for (
           let batch = 0;
           batch < this.settings.cleanupMaxBatches;
           batch += 1
         ) {
+          // Stop early if the dispatcher is shutting down or the wall-clock
+          // budget for this cycle has been exhausted. Leave lastCleanupMs
+          // unchanged so the next poll retries promptly.
+          if (this.stopping || this.clock().getTime() >= budgetDeadlineMs) {
+            interrupted = true;
+            break;
+          }
+
           const deleted = await this.repository.deletePublishedBefore(
             cutoff,
             this.settings.batchSize,
@@ -223,9 +239,13 @@ export class OutboxDispatcher {
             break;
           }
         }
-        // Only advance the cadence after a complete cleanup cycle. A failure
-        // leaves the timestamp untouched so the next poll retries promptly.
-        this.lastCleanupMs = currentMs;
+        // Advance the interval cadence after either draining all eligible rows
+        // or reaching the per-interval cleanupMaxBatches cap cleanly. Only an
+        // interruption (time-budget exhaustion, shutdown) or an exception leaves
+        // lastCleanupMs untouched so the incomplete pass resumes promptly.
+        if (!interrupted) {
+          this.lastCleanupMs = currentMs;
+        }
       } catch (error) {
         logger.warn('Outbox retention cleanup failed; will retry', {
           reason: sanitizeErrorMessage(error),

@@ -84,16 +84,20 @@ export const albumMediaRepository = {
   /**
    * Serialize all membership mutations for one media id with a
    * transaction-scoped PostgreSQL advisory lock. The 64-bit key is derived
-   * deterministically from the UUID text; a hash collision only serializes two
-   * unrelated media ids and cannot compromise per-media tombstone checks.
-   * Must be acquired before album row locks.
+   * deterministically from the canonical UUID text produced by casting the
+   * parameter to `uuid` and back to `text`, so callers supplying the same
+   * UUID in different letter cases always contend on the same lock. A hash
+   * collision only serializes two unrelated media ids and cannot compromise
+   * per-media tombstone checks. Must be acquired before album row locks.
    */
   async lockMedia(mediaId: string, client: DbClient = prisma): Promise<void> {
+    // Cast through uuid to canonicalize letter case before hashing, then
+    // back to text so hashtextextended operates on a stable representation.
     // pg_advisory_xact_lock returns PostgreSQL `void`, which Prisma cannot
     // deserialize via $queryRaw; $executeRaw waits for the lock without
     // decoding a result column.
     await client.$executeRaw(Prisma.sql`
-      SELECT pg_advisory_xact_lock(hashtextextended(${mediaId}::text, 0))
+      SELECT pg_advisory_xact_lock(hashtextextended((${mediaId}::uuid)::text, 0))
     `);
   },
 
@@ -129,28 +133,6 @@ export const albumMediaRepository = {
       WHERE id IN (
         SELECT album_id FROM album_media WHERE media_id = ${mediaId}::uuid
       )
-      ORDER BY id ASC
-      FOR UPDATE
-    `);
-    return rows.map((row) => row.id);
-  },
-
-  /**
-   * Defensive fallback for locking additional affected album rows in ascending
-   * id order if a DELETE ... RETURNING reports an album not present in the
-   * pre-delete snapshot.
-   */
-  async lockAlbumsByIds(
-    albumIds: string[],
-    client: DbClient = prisma,
-  ): Promise<string[]> {
-    if (albumIds.length === 0) {
-      return [];
-    }
-    const rows = await client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-      SELECT id
-      FROM albums
-      WHERE id IN (${Prisma.join(albumIds.map((id) => Prisma.sql`${id}::uuid`))})
       ORDER BY id ASC
       FOR UPDATE
     `);

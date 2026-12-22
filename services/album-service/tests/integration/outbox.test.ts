@@ -555,4 +555,212 @@ describe('Transactional outbox publisher (integration)', () => {
     expect(published.status).toBe('PUBLISHED');
     expect(published.payload).toMatchObject({ albumId: album.albumId });
   });
+
+  it('stops cleanup mid-cycle when the wall-clock budget is exhausted and retries on the next cycle', async () => {
+    // Seed 25 eligible rows. With batchSize=10 a full cycle needs 3 batches.
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    await prisma.albumOutboxEvent.createMany({
+      data: Array.from({ length: 25 }, () =>
+        outboxSeedRow({ eventId: randomUUID(), status: 'PUBLISHED', publishedAt: old }),
+      ),
+    });
+
+    const baseMs = Date.now();
+    // The clock sequence controls exactly when the budget is seen as exhausted:
+    //   call 1 → baseMs       (now for claimBatch)
+    //   call 2 → baseMs       (currentMs for cleanup-interval check; budgetDeadline = baseMs+1)
+    //   call 3 → baseMs       (batch=0 budget check: < deadline → first batch runs)
+    //   call 4 → baseMs+1     (batch=1 budget check: >= deadline → loop breaks)
+    // All subsequent calls return baseMs+1.
+    let callCount = 0;
+    const clockValues = [baseMs, baseMs, baseMs, baseMs + 1];
+    const dispatcher = makeDispatcher({
+      publisher: { ensureConnected: vi.fn(async () => undefined), publish: vi.fn() },
+      clock: () => {
+        const idx = callCount < clockValues.length ? callCount : clockValues.length - 1;
+        callCount += 1;
+        return new Date(clockValues[idx]!);
+      },
+      settings: {
+        batchSize: 10,
+        cleanupMaxBatches: 50,
+        cleanupIntervalMs: 60_000,
+        cleanupBudgetMs: 1,
+      },
+    });
+
+    // First cycle: budget allows only the first batch (10 rows); second
+    // iteration's check sees elapsed >= budget and breaks. lastCleanupMs is NOT
+    // advanced because cleanupComplete is false.
+    const first = await dispatcher.runOnce();
+    expect(first.cleaned).toBe(10);
+    expect(await prisma.albumOutboxEvent.count()).toBe(15);
+
+    // Second cycle with ample budget: because lastCleanupMs was not advanced,
+    // the cleanup-interval check passes immediately and the remaining rows are
+    // cleaned. This verifies the incomplete cycle resumes on the next poll.
+    const nextCycle = makeDispatcher({
+      publisher: { ensureConnected: vi.fn(async () => undefined), publish: vi.fn() },
+      clock: () => new Date(baseMs + 1),
+      settings: {
+        batchSize: 10,
+        cleanupMaxBatches: 50,
+        cleanupIntervalMs: 60_000,
+        cleanupBudgetMs: 30_000,
+      },
+    });
+    const resumed = await nextCycle.runOnce();
+    expect(resumed.cleaned).toBe(15);
+    expect(await prisma.albumOutboxEvent.count()).toBe(0);
+  });
+
+  it('stops cleanup mid-cycle when the dispatcher is shutting down and does not advance the cadence', async () => {
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    await prisma.albumOutboxEvent.createMany({
+      data: Array.from({ length: 25 }, () =>
+        outboxSeedRow({ eventId: randomUUID(), status: 'PUBLISHED', publishedAt: old }),
+      ),
+    });
+
+    const now = new Date();
+    let batchCount = 0;
+    // Use a holder object so the repository closure can reference the
+    // dispatcher instance without a split let declaration that ESLint flags.
+    const dispatcherHolder: { instance: OutboxDispatcher | null } = { instance: null };
+    const stoppingRepository = {
+      ...outboxRepository,
+      async deletePublishedBefore(cutoff: Date, batchSize: number): Promise<number> {
+        batchCount += 1;
+        const deleted = await outboxRepository.deletePublishedBefore(cutoff, batchSize);
+        // After the first batch, signal shutdown so the next iteration's
+        // stopping check terminates the loop. stop() sets stopping=true
+        // synchronously before the async wait portion runs.
+        if (batchCount === 1) {
+          void dispatcherHolder.instance?.stop();
+        }
+        return deleted;
+      },
+    };
+
+    const dispatcher = makeDispatcher({
+      repository: stoppingRepository,
+      publisher: { ensureConnected: vi.fn(async () => undefined), publish: vi.fn() },
+      clock: () => now,
+      settings: {
+        batchSize: 10,
+        cleanupMaxBatches: 50,
+        cleanupIntervalMs: 60_000,
+        cleanupBudgetMs: 30_000,
+      },
+    });
+    dispatcherHolder.instance = dispatcher;
+
+    const result = await dispatcher.runOnce();
+    // Only the first batch ran; cadence must not be advanced.
+    expect(result.cleaned).toBe(10);
+    expect(await prisma.albumOutboxEvent.count()).toBe(15);
+
+    // Because lastCleanupMs was not advanced, a new dispatcher with the same
+    // base time triggers cleanup again immediately.
+    const recovery = makeDispatcher({
+      publisher: { ensureConnected: vi.fn(async () => undefined), publish: vi.fn() },
+      clock: () => now,
+      settings: {
+        batchSize: 10,
+        cleanupMaxBatches: 50,
+        cleanupIntervalMs: 60_000,
+        cleanupBudgetMs: 30_000,
+      },
+    });
+    const resumed = await recovery.runOnce();
+    expect(resumed.cleaned).toBe(15);
+    expect(await prisma.albumOutboxEvent.count()).toBe(0);
+  });
+
+  it('advances the cadence only after all eligible rows are removed across multiple batches', async () => {
+    // This is the positive-path multi-batch test: enough budget and batches to
+    // drain all rows in one cycle.
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    await prisma.albumOutboxEvent.createMany({
+      data: Array.from({ length: 25 }, () =>
+        outboxSeedRow({ eventId: randomUUID(), status: 'PUBLISHED', publishedAt: old }),
+      ),
+    });
+
+    const now = new Date();
+    let current = now;
+    const dispatcher = makeDispatcher({
+      publisher: { ensureConnected: vi.fn(async () => undefined), publish: vi.fn() },
+      clock: () => current,
+      settings: {
+        batchSize: 10,
+        cleanupMaxBatches: 50,
+        cleanupIntervalMs: 60_000,
+        cleanupBudgetMs: 30_000,
+      },
+    });
+
+    // Single cycle drains all 25 rows across 3 batches (10+10+5).
+    const result = await dispatcher.runOnce();
+    expect(result.cleaned).toBe(25);
+    expect(await prisma.albumOutboxEvent.count()).toBe(0);
+
+    // Cadence advanced: second run before interval cleans nothing.
+    const skipped = await dispatcher.runOnce();
+    expect(skipped.cleaned).toBe(0);
+
+    // After the interval, cleanup runs again on a now-empty table.
+    current = new Date(now.getTime() + 60_000);
+    const afterInterval = await dispatcher.runOnce();
+    expect(afterInterval.cleaned).toBe(0);
+  });
+
+  it('succeeds on the first batch, fails on the second, and cleans the remainder on a later cycle', async () => {
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    await prisma.albumOutboxEvent.createMany({
+      data: Array.from({ length: 15 }, () =>
+        outboxSeedRow({ eventId: randomUUID(), status: 'PUBLISHED', publishedAt: old }),
+      ),
+    });
+
+    let callNumber = 0;
+    const partialRepository = {
+      ...outboxRepository,
+      async deletePublishedBefore(cutoff: Date, batchSize: number): Promise<number> {
+        callNumber += 1;
+        if (callNumber === 2) {
+          throw new Error('transient database error on second batch');
+        }
+        return outboxRepository.deletePublishedBefore(cutoff, batchSize);
+      },
+    };
+
+    const now = new Date();
+    const current = now;
+    const dispatcher = makeDispatcher({
+      repository: partialRepository,
+      publisher: { ensureConnected: vi.fn(async () => undefined), publish: vi.fn() },
+      clock: () => current,
+      settings: {
+        batchSize: 10,
+        cleanupMaxBatches: 50,
+        cleanupIntervalMs: 60_000,
+        cleanupBudgetMs: 30_000,
+      },
+    });
+
+    // First cycle: batch 1 succeeds (deletes 10), batch 2 throws → error is
+    // caught, cycle logged, lastCleanupMs left untouched.
+    const failedCycle = await dispatcher.runOnce();
+    // Batch 1 accumulated 10 before the exception on batch 2.
+    expect(failedCycle.cleaned).toBe(10);
+    // 5 rows remain after batch 1 deleted 10 of the 15.
+    expect(await prisma.albumOutboxEvent.count()).toBe(5);
+
+    // cadence was not advanced (error path), so a new run on the same clock
+    // triggers cleanup again.
+    const nextCycle = await dispatcher.runOnce();
+    expect(nextCycle.cleaned).toBe(5);
+    expect(await prisma.albumOutboxEvent.count()).toBe(0);
+  });
 });

@@ -71,6 +71,11 @@ export interface EventContext {
 
 export type TransactionRunner = <T>(
   callback: (tx: Prisma.TransactionClient) => Promise<T>,
+  options?: {
+    isolationLevel?: Prisma.TransactionIsolationLevel;
+    maxWait?: number;
+    timeout?: number;
+  },
 ) => Promise<T>;
 
 type AlbumRepository = typeof albumRepository;
@@ -91,8 +96,13 @@ export interface AlbumServiceDependencies {
   log?: LogSink;
 }
 
-const defaultTransact: TransactionRunner = (callback) =>
-  prisma.$transaction(callback, { maxWait: 5_000, timeout: 10_000 });
+const defaultTransact: TransactionRunner = (callback, options) =>
+  prisma.$transaction(callback, {
+    isolationLevel: 'ReadCommitted',
+    maxWait: 5_000,
+    timeout: 10_000,
+    ...options,
+  });
 
 function toAlbumDto(album: Album): AlbumDto {
   return {
@@ -361,65 +371,68 @@ export class AlbumService {
     }
 
     try {
-      const membership = await this.transact(async (tx) => {
-        // Never call Media Service while holding a database transaction. Lock
-        // order: per-media advisory lock first, then parent album row lock.
-        await this.albumMedia.lockMedia(input.mediaId, tx);
+      const membership = await this.transact(
+        async (tx) => {
+          // Never call Media Service while holding a database transaction. Lock
+          // order: per-media advisory lock first, then parent album row lock.
+          await this.albumMedia.lockMedia(input.mediaId, tx);
 
-        if (await this.processedEvents.hasDeletionTombstone(input.mediaId, tx)) {
-          throw Errors.conflict(
-            'Media item has been deleted and cannot be added to an album.',
-          );
-        }
+          if (await this.processedEvents.hasDeletionTombstone(input.mediaId, tx)) {
+            throw Errors.conflict(
+              'Media item has been deleted and cannot be added to an album.',
+            );
+          }
 
-        await this.lockOwnedAlbum(input.albumId, input.callerId, tx);
+          await this.lockOwnedAlbum(input.albumId, input.callerId, tx);
 
-        const existing = await this.albumMedia.findByAlbumAndMedia(
-          input.albumId,
-          input.mediaId,
-          tx,
-        );
-        if (existing) {
-          throw Errors.conflict('Media item is already in this album.');
-        }
-
-        const position = await this.albumMedia.nextPosition(input.albumId, tx);
-        const addedAt = this.clock();
-
-        let inserted: AlbumMedia;
-        try {
-          inserted = await this.albumMedia.insert(
-            {
-              albumId: input.albumId,
-              mediaId: input.mediaId,
-              position,
-              addedAt,
-            },
+          const existing = await this.albumMedia.findByAlbumAndMedia(
+            input.albumId,
+            input.mediaId,
             tx,
           );
-        } catch (error) {
-          if (isAlbumMediaDuplicateViolation(error)) {
+          if (existing) {
             throw Errors.conflict('Media item is already in this album.');
           }
-          throw error;
-        }
 
-        await this.enqueueEvent(
-          tx,
-          ALBUM_EVENT_TYPES.MEDIA_ADDED,
-          {
-            albumId: inserted.albumId,
-            mediaId: inserted.mediaId,
-            ownerId: input.callerId,
-            position: inserted.position,
-            addedAt: inserted.addedAt.toISOString(),
-          },
-          inserted.addedAt,
-          input.context?.correlationId,
-        );
+          const position = await this.albumMedia.nextPosition(input.albumId, tx);
+          const addedAt = this.clock();
 
-        return inserted;
-      });
+          let inserted: AlbumMedia;
+          try {
+            inserted = await this.albumMedia.insert(
+              {
+                albumId: input.albumId,
+                mediaId: input.mediaId,
+                position,
+                addedAt,
+              },
+              tx,
+            );
+          } catch (error) {
+            if (isAlbumMediaDuplicateViolation(error)) {
+              throw Errors.conflict('Media item is already in this album.');
+            }
+            throw error;
+          }
+
+          await this.enqueueEvent(
+            tx,
+            ALBUM_EVENT_TYPES.MEDIA_ADDED,
+            {
+              albumId: inserted.albumId,
+              mediaId: inserted.mediaId,
+              ownerId: input.callerId,
+              position: inserted.position,
+              addedAt: inserted.addedAt.toISOString(),
+            },
+            inserted.addedAt,
+            input.context?.correlationId,
+          );
+
+          return inserted;
+        },
+        { isolationLevel: 'ReadCommitted' },
+      );
 
       this.log.debug('Album media added', {
         albumId: membership.albumId,
