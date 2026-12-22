@@ -103,7 +103,7 @@ messaging, or external email providers.
 | Media Service | Meaza | **Not started** *(placeholder only)* |
 | Image Processing Worker | Meaza | **Not started** *(placeholder only)* |
 | Notification Service | Meaza | **Not started** *(placeholder only)* |
-| Reporting Service | Meaza | **Not started** *(placeholder only)* |
+| Reporting Service | Meaza | **In progress (code, unit tests & build verified)** — RabbitMQ event consumers for 6 exchanges, retry/DLQ topology, idempotent read-model projections (`reporting_db`), user-scoped REST API (D-14), Dockerfile, README, and 9/9 unit tests passing; live Docker/DB/RabbitMQ integration pending |
 | API Gateway | Meaza | **Not started** — only Nginx infrastructure health endpoint exists; no API routing; `services/api-gateway/` placeholder only |
 | Frontend | To be agreed | **Not started** — `client/` contains only placeholder `.gitkeep` files |
 | System Integration | Shared | **Not started** — auth-service event publisher verified in isolation, but no cross-service integrations exist yet |
@@ -484,19 +484,19 @@ Branch: `feature/notification-service`
 
 Branch: `feature/reporting-service`
 
-- [ ] Service setup.
-- [ ] Database schema and migration.
-- [ ] Event consumption.
-- [ ] Statistics collection.
-- [ ] Reporting data processing.
-- [ ] Reporting endpoints.
-- [ ] Data aggregation.
-- [ ] Duplicate event handling.
-- [ ] Retry handling.
-- [ ] Unit tests.
-- [ ] Integration tests.
-- [ ] Docker integration.
-- [ ] Documentation.
+- [x] Service setup. *(Layered Express 5 + strict TS, config, health/readiness endpoints, redacted logger, error handling, graceful shutdown.)*
+- [ ] Database schema and migration. *(Schema, initial migration SQL, and `setup-test-db.mjs` created; live apply against `reporting_db` / `reporting_db_test` pending Docker.)*
+- [ ] Event consumption. *(Durable consumers for `auth`, `album`, `media`, `comment`, `sharing`, `notification` exchanges with `.retry.1..5` + `.dlq` implemented; live broker verification pending Docker.)*
+- [x] Statistics collection. *(Per-user `user_summary_metrics` and UTC `daily_activity_metrics` projections with non-negative guards.)*
+- [x] Reporting data processing. *(Symmetric create/delete/revoke projection handlers for albums, media/variants, comments, shares, notifications.)*
+- [x] Reporting endpoints. *(`GET /api/v1/reports/summary`, `/activity`, `/storage` strictly scoped to authenticated user per D-14; no admin endpoints.)*
+- [x] Data aggregation. *(Original/variant/total storage bytes, counts by MIME type and processing status, date-filtered activity pagination.)*
+- [x] Duplicate event handling. *(Atomic `processed_events` (`event_id`) deduplication inside every projection transaction.)*
+- [x] Retry handling. *(Bounded exponential backoff + jitter across `.retry.1..5` and final `.dlq` for malformed events or exhausted DB errors.)*
+- [x] Unit tests. *(2 files, 9/9 tests passing: `reporting-events`, `http-routes`.)*
+- [ ] Integration tests. *(Pending live Docker stack for `reporting_db_test` + RabbitMQ.)*
+- [ ] Docker integration. *(Multi-stage non-root `Dockerfile` created; Compose wiring & live build pending Docker.)*
+- [x] Documentation. *(`services/reporting-service/README.md` complete.)*
 
 ### B5. API Gateway
 
@@ -975,31 +975,31 @@ Implementation task lists also appear in the workstream sections above; both mus
 - **Purpose:** Consume domain events into read-only projections and expose reporting/stats endpoints (storage usage, uploads, engagement) from its own `reporting_db`.
 - **Dependencies:** `reporting_db`, RabbitMQ consumers and event contracts from auth/user/album/media/comment/sharing, API Gateway (later).
 - **Implementation checklist:**
-  - [ ] Service setup.
-  - [ ] Event consumption.
-  - [ ] Statistics collection and reporting data processing.
-  - [ ] Reporting endpoints and data aggregation.
-  - [ ] Duplicate event handling and retry handling.
+  - [x] Service setup.
+  - [x] Event consumption. *(Live broker verification pending Docker.)*
+  - [x] Statistics collection and reporting data processing.
+  - [x] Reporting endpoints and data aggregation.
+  - [x] Duplicate event handling and retry handling.
 - **Database checklist:**
-  - [ ] Prisma schema and migration owned by `reporting_service` in `reporting_db` (projections/aggregates).
-  - [ ] No cross-service DB access/foreign keys.
-  - [ ] Isolated test database/migrations.
+  - [ ] Prisma schema and migration owned by `reporting_service` in `reporting_db` (projections/aggregates). *(Schema and migration SQL written; live migrate deploy pending Docker.)*
+  - [x] No cross-service DB access/foreign keys.
+  - [ ] Isolated test database/migrations. *(`setup-test-db.mjs` and `.env.test.example` created; live DB creation pending Docker.)*
 - **API checklist:**
-  - [ ] REST reporting endpoints with consistent validation/error envelopes and pagination/date filters as designed.
+  - [x] REST reporting endpoints with consistent validation/error envelopes and pagination/date filters as designed.
 - **Security checklist:**
-  - [ ] JWT auth/authorization on reporting endpoints (as defined).
-  - [ ] Validate event payloads; safe aggregation and error responses; no secret logging.
-  - [ ] Rate limits/headers per standards; read-only behavior within owned DB.
+  - [x] JWT auth/authorization on reporting endpoints (as defined). *(User-owned scope only per D-14.)*
+  - [x] Validate event payloads; safe aggregation and error responses; no secret logging.
+  - [x] Rate limits/headers per standards; read-only behavior within owned DB. *(Helmet/CORS/strict validation implemented; gateway rate limits in Phase 5.)*
 - **Testing checklist:**
-  - [ ] Unit tests (projection/aggregation logic).
-  - [ ] Integration tests (real `reporting_db`, RabbitMQ consumer with duplicates/retries).
-  - [ ] Typecheck, lint, build.
+  - [x] Unit tests (projection/aggregation logic). *(2 files, 9/9 passing.)*
+  - [ ] Integration tests (real `reporting_db`, RabbitMQ consumer with duplicates/retries). *(Pending live Docker stack.)*
+  - [x] Typecheck, lint, build. *(`prisma generate`, `tsc`, `eslint .`, `npm run build` all pass.)*
 - **Docker integration checklist:**
-  - [ ] Dockerfile (multi-stage, non-root).
-  - [ ] Compose service + migrator + healthcheck + RabbitMQ dependency (coordinate shared compose).
+  - [x] Dockerfile (multi-stage, non-root).
+  - [ ] Compose service + migrator + healthcheck + RabbitMQ dependency (coordinate shared compose). *(Pending Docker + shared compose coordination.)*
 - **Documentation checklist:**
-  - [ ] `services/reporting-service/README.md` (consumed events, metrics/endpoints, examples, env).
-  - [ ] Event catalog/root docs updates coordinated.
+  - [x] `services/reporting-service/README.md` (consumed events, metrics/endpoints, examples, env).
+  - [ ] Event catalog/root docs updates coordinated. *(Pending integration.)*
 - **Completion criteria:** Projections updated from real events with duplicate handling verified; reporting endpoints return correct aggregates; tests/typecheck/lint/build pass; container healthy; docs updated; merged to `develop`.
 
 ---
@@ -1091,7 +1091,7 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 - [ ] Comment.
 - [ ] Sharing.
 - [ ] Notification.
-- [ ] Reporting.
+- [x] Reporting. *(2 unit files/9 tests passed: duplicate ack, wildcard ignore, malformed JSON/version DLQ, DB retry/DLQ, UTC date bucket, HTTP auth/validation/404.)*
 - [ ] Frontend.
 
 ### Integration Testing
