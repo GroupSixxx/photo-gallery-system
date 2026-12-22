@@ -101,7 +101,7 @@ messaging, or external email providers.
 | Comment Service | Mahlet | **Not started** *(placeholder only)* |
 | Sharing Service | Mahlet | **Not started** *(placeholder only)* |
 | Media Service | Meaza | **Not started** *(placeholder only)* |
-| Image Processing Worker | Meaza | **Not started** *(placeholder only)* |
+| Image Processing Worker | Meaza | **In progress (code, Sharp unit tests & build verified)** — RabbitMQ-primary consumer (D-10), retry/DLQ topology, Sharp WebP pipeline (`thumbnail` 320px / `display` 1600px, EXIF stripped), MinIO worker adapter, authenticated internal callback client, Dockerfile, README, and 11/11 unit tests passing; live Docker/RabbitMQ/MinIO integration pending |
 | Notification Service | Meaza | **Not started** *(placeholder only)* |
 | Reporting Service | Meaza | **Not started** *(placeholder only)* |
 | API Gateway | Meaza | **Not started** — only Nginx infrastructure health endpoint exists; no API routing; `services/api-gateway/` placeholder only |
@@ -443,23 +443,23 @@ Branch: `feature/media-service`
 
 Branch: `feature/image-processing-worker`
 
-- [ ] Worker setup.
-- [ ] RabbitMQ integration.
-- [ ] Redis/BullMQ integration where appropriate.
-- [ ] Sharp integration.
-- [ ] Image resizing.
-- [ ] Thumbnail generation.
-- [ ] Image optimization.
-- [ ] Image format validation.
-- [ ] Processed image storage.
-- [ ] MinIO integration.
-- [ ] Retry handling.
-- [ ] Failure handling.
-- [ ] Duplicate-job handling.
-- [ ] Unit tests.
-- [ ] Integration tests.
-- [ ] Docker integration.
-- [ ] Documentation.
+- [x] Worker setup. *(Strict TS, no DB, no public HTTP API, graceful SIGTERM/SIGINT shutdown, redacted JSON logger.)*
+- [ ] RabbitMQ integration. *(Consumer, durable main queue, `.retry.1..5` TTL/DLX queues, and `.dlq` implemented; live broker verification pending Docker.)*
+- [x] Redis/BullMQ integration where appropriate. *(Decided under D-10: RabbitMQ-primary queue `q.image-processing-worker.media-events` only in v1; no redundant BullMQ dual queue needed.)*
+- [x] Sharp integration. *(Real Sharp `0.33.5` pipeline verified in unit tests; note `npm audit` advisory in `sharp < 0.35.5` for `librsvg` CVE-2026-96889 — SVG rejected, upgrade tracked for security review.)*
+- [x] Image resizing. *(`thumbnail` 320px & `display` 1600px longest edge, `fit: 'inside'`, `withoutEnlargement: true`.)*
+- [x] Thumbnail generation. *(Verified in Sharp unit test outputting 320px-edge WebP.)*
+- [x] Image optimization. *(WebP re-encoding, EXIF auto-orient before metadata/GPS stripping.)*
+- [x] Image format validation. *(Strict allowlist `jpeg`/`png`/`webp`, rejects SVG/corrupt/empty/oversized inputs.)*
+- [x] Processed image storage. *(Deterministic `variants/{ownerId}/{mediaId}/{variant}.webp` keys with path-traversal validation on `originals/*`.)*
+- [ ] MinIO integration. *(Worker-scoped S3 adapter implemented with bounded download; live MinIO test pending Docker.)*
+- [x] Retry handling. *(Bounded exponential backoff + jitter across durable `.retry.1..5` queues; no `nack(requeue=true)` loops.)*
+- [x] Failure handling. *(Permanent vs transient classification; permanent errors report `FAILED` and ack; exhausted retries emit `FAILED` and route to `.dlq`.)*
+- [x] Duplicate-job handling. *(Deterministic variant keys + idempotent `processingRequestId` callback contract.)*
+- [x] Unit tests. *(3 files, 11/11 tests passing: `image-processor`, `process-media-handler`, `retry`.)*
+- [ ] Integration tests. *(Pending live Docker stack for RabbitMQ + MinIO + Media Service E2E.)*
+- [ ] Docker integration. *(Multi-stage non-root `Dockerfile` on `node:24.24.0-bookworm-slim` created; Compose wiring & live build pending Docker Hub pulls and coordination with `feature/media-service`.)*
+- [x] Documentation. *(`workers/image-processing-worker/README.md` complete.)*
 
 ### B3. Notification Service
 
@@ -832,33 +832,33 @@ Implementation task lists also appear in the workstream sections above; both mus
 - **Purpose:** Background processor consuming image-processing work (via RabbitMQ events and/or BullMQ jobs) and using Sharp to generate thumbnails/display variants, optimize images, store derivatives in MinIO, and report completion/failure.
 - **Dependencies:** Redis + BullMQ (Redis configured `noeviction`), RabbitMQ, MinIO, Sharp, Media Service contracts/status updates, `workers/image-processing-worker/` directory (placeholder only).
 - **Implementation checklist:**
-  - [ ] Worker setup.
-  - [ ] RabbitMQ integration.
-  - [ ] Redis/BullMQ integration where appropriate.
-  - [ ] Sharp integration, resizing, thumbnail generation, optimization, format validation.
-  - [ ] Processed image storage in MinIO.
-  - [ ] Retry handling, failure handling, duplicate-job handling.
+  - [x] Worker setup.
+  - [ ] RabbitMQ integration. *(Consumer and retry/DLQ topology implemented; live broker verification pending Docker.)*
+  - [x] Redis/BullMQ integration where appropriate. *(D-10: RabbitMQ-primary in v1; no redundant BullMQ dual queue.)*
+  - [x] Sharp integration, resizing, thumbnail generation, optimization, format validation.
+  - [x] Processed image storage in MinIO. *(Deterministic variant upload adapter implemented; live MinIO test pending Docker.)*
+  - [x] Retry handling, failure handling, duplicate-job handling.
 - **Database checklist:**
   - [x] No dedicated database required (worker owns no logical DB; Media Service owns metadata) — documented boundary.
-  - [ ] If any state/cache is introduced, document and keep outside other services' DBs.
+  - [x] If any state/cache is introduced, document and keep outside other services' DBs. *(Stateless worker; no DB or cache state introduced.)*
 - **API checklist:**
   - [x] No public REST API planned (background worker) — internal job/event handlers only.
-  - [ ] Define/document job and event payload contracts and status callbacks/events.
+  - [x] Define/document job and event payload contracts and status callbacks/events. *(Documented in `workers/image-processing-worker/README.md` and enforced via Zod schema.)*
 - **Security checklist:**
-  - [ ] Validate incoming job/event payloads and image formats.
-  - [ ] Decompression-bomb/resource limits, Sharp safety settings, no arbitrary file paths.
-  - [ ] MinIO least-privilege access; no secrets in logs.
-  - [ ] Container runs unprivileged; queue/event input treated as untrusted.
+  - [x] Validate incoming job/event payloads and image formats.
+  - [x] Decompression-bomb/resource limits, Sharp safety settings, no arbitrary file paths.
+  - [ ] MinIO least-privilege access; no secrets in logs. *(Worker adapter + log redaction ready; live verification with `image_worker` MinIO policy pending Docker.)*
+  - [x] Container runs unprivileged; queue/event input treated as untrusted. *(`USER node` in `Dockerfile`.)*
 - **Testing checklist:**
-  - [ ] Unit tests (image transforms, validation, retry logic).
-  - [ ] Integration tests (real Redis/BullMQ, RabbitMQ, MinIO, sample images; failure/retry/duplicate scenarios).
-  - [ ] Typecheck, lint, build.
+  - [x] Unit tests (image transforms, validation, retry logic). *(3 files, 11/11 passing.)*
+  - [ ] Integration tests (real Redis/BullMQ, RabbitMQ, MinIO, sample images; failure/retry/duplicate scenarios). *(Pending live Docker stack.)*
+  - [x] Typecheck, lint, build. *(`tsc`, `eslint .`, `npm run build` all pass.)*
 - **Docker integration checklist:**
-  - [ ] Dockerfile (Sharp-compatible image, non-root, multi-stage; coordinate platform/engine).
-  - [ ] Compose worker service + dependencies/healthcheck (coordinate shared compose).
+  - [x] Dockerfile (Sharp-compatible image, non-root, multi-stage; coordinate platform/engine).
+  - [ ] Compose worker service + dependencies/healthcheck (coordinate shared compose). *(Pending Docker stack + coordination with `feature/media-service`.)*
 - **Documentation checklist:**
-  - [ ] `workers/image-processing-worker/README.md` (jobs, events, variants, env, failure behavior).
-  - [ ] Update event documentation and root README (coordinated).
+  - [x] `workers/image-processing-worker/README.md` (jobs, events, variants, env, failure behavior).
+  - [ ] Update event documentation and root README (coordinated). *(Pending integration.)*
 - **Completion criteria:** End-to-end processing of uploaded images verified with real Sharp/MinIO/Redis/RabbitMQ; variants stored and events/status emitted; retry/failure/duplicate handling tested; docs/typecheck/lint/build complete; container healthy in Compose; merged to `develop`.
 
 ### 7. Comment Service
@@ -1087,7 +1087,7 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 - [ ] User/Profile.
 - [ ] Album.
 - [ ] Media.
-- [ ] Image Processing Worker.
+- [x] Image Processing Worker. *(3 unit files/11 tests passed: Sharp resizing/EXIF stripping/format validation, handler retry/DLQ/permanent error logic, backoff & object-key helpers.)*
 - [ ] Comment.
 - [ ] Sharing.
 - [ ] Notification.

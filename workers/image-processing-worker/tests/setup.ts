@@ -1,0 +1,12 @@
+process.env.NODE_ENV ??= 'test';
+process.env.LOG_LEVEL ??= 'error';
+process.env.RABBITMQ_URL ??= 'amqp://photo_gallery:test_password@127.0.0.1:5672';
+process.env.RABBITMQ_MEDIA_EXCHANGE ??= 'media.events.test';
+process.env.RABBITMQ_QUEUE ??= 'q.image-processing-worker.media-events.test';
+process.env.MINIO_ENDPOINT ??= 'http://127.0.0.1:9000';
+process.env.MINIO_REGION ??= 'us-east-1';
+process.env.MINIO_BUCKET ??= 'photo-gallery';
+process.env.MINIO_ACCESS_KEY ??= 'image_worker_test';
+process.env.MINIO_SECRET_KEY ??= 'image_worker_test_secret';
+process.env.MEDIA_SERVICE_URL ??= 'http://127.0.0.1:4004';
+process.env.INTERNAL_CALLBACK_TOKEN ??= 'unit-test-internal-callback-token-32-chars-min';
