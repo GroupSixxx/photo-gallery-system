@@ -1,0 +1,57 @@
+// Photo Gallery System — Notification Service database schema.
+// Owned exclusively by `notification-service` in `notification_db`.
+// No cross-service foreign keys: `user_id` and `source_event_id` are stored by value.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum NotificationChannel {
+  EMAIL
+  IN_APP
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+model Notification {
+  id              String              @id @default(uuid()) @db.Uuid
+  userId          String              @map("user_id") @db.Uuid
+  channel         NotificationChannel
+  type            String              @db.VarChar(64)
+  title           String              @db.VarChar(200)
+  /// Safe user-facing summary only — never stores secrets, tokens, or raw SMTP errors.
+  bodyPreview     String              @map("body_preview") @db.VarChar(500)
+  sourceEventId   String              @map("source_event_id") @db.Uuid
+  sourceEventType String              @map("source_event_type") @db.VarChar(128)
+  status          NotificationStatus  @default(PENDING)
+  attempts        Int                 @default(0)
+  lastErrorCode   String?             @map("last_error_code") @db.VarChar(64)
+  readAt          DateTime?           @map("read_at") @db.Timestamptz(6)
+  sentAt          DateTime?           @map("sent_at") @db.Timestamptz(6)
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([sourceEventId, userId, channel], map: "uq_notifications_event_user_channel")
+  @@index([userId, createdAt(sort: Desc)], map: "idx_notifications_user_created")
+  @@index([userId, readAt], map: "idx_notifications_user_read")
+  @@map("notifications")
+}
+
+/// Idempotency ledger ensuring at-least-once RabbitMQ redeliveries do not duplicate emails.
+model ProcessedEvent {
+  eventId     String   @id @map("event_id") @db.Uuid
+  eventType   String   @map("event_type") @db.VarChar(128)
+  processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  @@map("processed_events")
+}
