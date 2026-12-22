@@ -53,6 +53,9 @@ export interface MediaServiceClientOptions {
  * - 401/403 -> 403 FORBIDDEN
  * - timeout, network error, 5xx, 429 or malformed response -> 503 SERVICE_UNAVAILABLE
  * - FAILED media -> 409 CONFLICT (rejected by AlbumService after validation)
+ *
+ * The configured timeout covers the entire operation, including response-body
+ * consumption and JSON parsing, not just receipt of response headers.
  */
 export class MediaServiceClient implements MediaValidationClient {
   private readonly baseUrlOverride: string | undefined;
@@ -73,52 +76,57 @@ export class MediaServiceClient implements MediaValidationClient {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     timer.unref?.();
 
-    let response: Response;
+    const isAborted = (error: unknown): boolean =>
+      (error instanceof Error && error.name === 'AbortError') || controller.signal.aborted;
+
     try {
-      response = await this.fetchFn(url, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${input.bearerToken}`,
-          Accept: 'application/json',
-          ...(input.requestId ? { 'X-Request-Id': input.requestId } : {}),
-        },
-        signal: controller.signal,
-      });
-    } catch (error) {
-      if (
-        (error instanceof Error && error.name === 'AbortError') ||
-        controller.signal.aborted
-      ) {
-        throw Errors.serviceUnavailable('Media Service request timed out.');
+      let response: Response;
+      try {
+        response = await this.fetchFn(url, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${input.bearerToken}`,
+            Accept: 'application/json',
+            ...(input.requestId ? { 'X-Request-Id': input.requestId } : {}),
+          },
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (isAborted(error)) {
+          throw Errors.serviceUnavailable('Media Service request timed out.');
+        }
+        throw Errors.serviceUnavailable('Media Service is temporarily unavailable.');
       }
-      throw Errors.serviceUnavailable('Media Service is temporarily unavailable.');
+
+      if (response.status === 404) {
+        throw Errors.mediaNotFound();
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw Errors.forbidden('You do not have access to this media item.');
+      }
+      if (!response.ok) {
+        throw Errors.serviceUnavailable('Media Service is temporarily unavailable.');
+      }
+
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch (error) {
+        if (isAborted(error)) {
+          throw Errors.serviceUnavailable('Media Service request timed out.');
+        }
+        throw Errors.serviceUnavailable('Media Service returned an invalid response.');
+      }
+
+      const parsed = mediaItemEnvelopeSchema.safeParse(body);
+      if (!parsed.success || parsed.data.data.mediaId !== input.mediaId) {
+        throw Errors.serviceUnavailable('Media Service returned an invalid response.');
+      }
+
+      return parsed.data.data;
     } finally {
       clearTimeout(timer);
     }
-
-    if (response.status === 404) {
-      throw Errors.mediaNotFound();
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw Errors.forbidden('You do not have access to this media item.');
-    }
-    if (!response.ok) {
-      throw Errors.serviceUnavailable('Media Service is temporarily unavailable.');
-    }
-
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      throw Errors.serviceUnavailable('Media Service returned an invalid response.');
-    }
-
-    const parsed = mediaItemEnvelopeSchema.safeParse(body);
-    if (!parsed.success || parsed.data.data.mediaId !== input.mediaId) {
-      throw Errors.serviceUnavailable('Media Service returned an invalid response.');
-    }
-
-    return parsed.data.data;
   }
 }
 

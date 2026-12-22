@@ -21,7 +21,9 @@ type TransactionRunner = <T>(
 type ProcessedEventsRepository = Pick<typeof processedMediaEventRepository, 'record'>;
 type AlbumMediaRepository = Pick<
   typeof albumMediaRepository,
+  | 'lockMedia'
   | 'lockAlbumsContainingMedia'
+  | 'lockAlbumsByIds'
   | 'removeAllForMedia'
   | 'findAllByAlbum'
   | 'replacePositions'
@@ -46,6 +48,13 @@ const defaultTransact: TransactionRunner = (callback) => prisma.$transaction(cal
  * emits `album.media_removed` (media deletion is already announced by Media
  * Service, and album event consumers only need Album-originated membership
  * changes). Redelivery is idempotent through the eventId primary key.
+ *
+ * Lock order: acquire the transaction-scoped per-media advisory lock first,
+ * then lock affected parent album rows in ascending id order before modifying
+ * membership or positions. `addAlbumMedia` follows the same per-media lock
+ * first and then locks a single parent album, avoiding lock-order cycles.
+ * The persisted `processed_media_events` row is also the deletion tombstone
+ * checked by subsequent add operations.
  */
 export class MediaEventsService {
   private readonly transact: TransactionRunner;
@@ -108,6 +117,8 @@ export class MediaEventsService {
   private async applyDeletedEvent(event: MediaDeletedEvent): Promise<'applied' | 'duplicate'> {
     try {
       return await this.transact(async (tx) => {
+        await this.albumMedia.lockMedia(event.data.mediaId, tx);
+
         const inserted = await this.processedEvents.record(
           {
             eventId: event.eventId,
@@ -121,13 +132,22 @@ export class MediaEventsService {
           return 'duplicate';
         }
 
-        const affectedAlbumIds = await this.albumMedia.lockAlbumsContainingMedia(
+        const lockedAlbumIds = await this.albumMedia.lockAlbumsContainingMedia(
           event.data.mediaId,
           tx,
         );
-        await this.albumMedia.removeAllForMedia(event.data.mediaId, tx);
+        const affectedAlbumIds = await this.albumMedia.removeAllForMedia(
+          event.data.mediaId,
+          tx,
+        );
 
-        for (const albumId of affectedAlbumIds) {
+        const lockedSet = new Set(lockedAlbumIds);
+        const newlySeenAlbumIds = affectedAlbumIds.filter((albumId) => !lockedSet.has(albumId));
+        if (newlySeenAlbumIds.length > 0) {
+          await this.albumMedia.lockAlbumsByIds(newlySeenAlbumIds, tx);
+        }
+
+        for (const albumId of [...affectedAlbumIds].sort()) {
           const remaining = await this.albumMedia.findAllByAlbum(albumId, tx);
           if (remaining.length > 0) {
             await this.albumMedia.replacePositions(

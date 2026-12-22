@@ -88,5 +88,6 @@ model AlbumOutboxEvent {
   publishedAt   DateTime?               @map("published_at") @db.Timestamptz(6)
 
   @@index([status, nextAttemptAt, sequence], map: "idx_album_outbox_pending")
+  @@index([status, publishedAt, sequence], map: "idx_album_outbox_published_retention")
   @@map("album_outbox_events")
 }

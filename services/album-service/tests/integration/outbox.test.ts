@@ -1,8 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi, beforeAll, afterAll, afterEach } from 'vitest';
+import type { Prisma } from '@prisma/client';
 import { reportingEventSchema } from '../../../reporting-service/src/events/reporting-events.schema';
 import { config } from '../../src/config';
 import {
   OutboxDispatcher,
+  type OutboxDispatcherSettings,
   type OutboxEventPublisher,
 } from '../../src/events/outbox-dispatcher';
 import { outboxRepository } from '../../src/events/outbox-repository';
@@ -41,9 +44,11 @@ function makeDispatcher(options: {
   clock?: () => Date;
   random?: () => number;
   maxAttempts?: number;
+  repository?: typeof outboxRepository;
+  settings?: Partial<OutboxDispatcherSettings>;
 } = {}): OutboxDispatcher {
   return new OutboxDispatcher({
-    repository: outboxRepository,
+    repository: options.repository ?? outboxRepository,
     ...(options.publisher ? { publisher: options.publisher } : {}),
     clock: options.clock,
     random: options.random,
@@ -57,8 +62,33 @@ function makeDispatcher(options: {
       confirmTimeoutMs: 2_000,
       claimLeaseMs: 5_000,
       retentionDays: 7,
+      ...(options.settings ?? {}),
     },
   });
+}
+
+function outboxSeedRow(
+  overrides: Partial<Prisma.AlbumOutboxEventCreateManyInput> = {},
+): Prisma.AlbumOutboxEventCreateManyInput {
+  const now = Date.now();
+  const occurredAt = new Date(now - 10 * 24 * 60 * 60 * 1000);
+  return {
+    eventId: randomUUID(),
+    eventType: 'album.created',
+    eventVersion: 1,
+    occurredAt,
+    payload: {
+      albumId: randomUUID(),
+      ownerId: TEST_USER_ID,
+      title: 'Seed',
+      createdAt: occurredAt.toISOString(),
+    },
+    status: 'PUBLISHED',
+    attemptCount: 0,
+    nextAttemptAt: new Date(now + 10 * 24 * 60 * 60 * 1000),
+    publishedAt: occurredAt,
+    ...overrides,
+  };
 }
 
 describe('Transactional outbox publisher (integration)', () => {
@@ -338,5 +368,191 @@ describe('Transactional outbox publisher (integration)', () => {
     expect(publish).toHaveBeenCalledTimes(1);
     row = await prisma.albumOutboxEvent.findFirstOrThrow();
     expect(row.status).toBe('PUBLISHED');
+  });
+
+  it('drains multiple expired retention batches without deleting non-published or recent rows', async () => {
+    const now = new Date();
+    const old = new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000);
+    const recent = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const keepRows = [
+      outboxSeedRow({
+        eventId: randomUUID(),
+        status: 'PUBLISHED',
+        publishedAt: recent,
+      }),
+      outboxSeedRow({
+        eventId: randomUUID(),
+        status: 'PENDING',
+        publishedAt: old,
+        nextAttemptAt: new Date(now.getTime() + 60_000),
+      }),
+      outboxSeedRow({
+        eventId: randomUUID(),
+        status: 'PROCESSING',
+        publishedAt: old,
+        lockedBy: 'other-worker',
+        lockToken: randomUUID(),
+        lockedUntil: new Date(now.getTime() + 60_000),
+      }),
+      outboxSeedRow({
+        eventId: randomUUID(),
+        status: 'FAILED',
+        publishedAt: old,
+        attemptCount: 1,
+        lastError: 'PUBLISH_FAILED: test',
+      }),
+    ];
+    const expiredRows = Array.from({ length: 25 }, () =>
+      outboxSeedRow({ eventId: randomUUID(), status: 'PUBLISHED', publishedAt: old }),
+    );
+    await prisma.albumOutboxEvent.createMany({ data: [...expiredRows, ...keepRows] });
+
+    const publish = vi.fn(async () => undefined);
+    const dispatcher = makeDispatcher({
+      publisher: { ensureConnected: vi.fn(async () => undefined), publish },
+      clock: () => now,
+      settings: { batchSize: 10, cleanupMaxBatches: 50, cleanupIntervalMs: 60_000 },
+    });
+
+    const result = await dispatcher.runOnce();
+    expect(result.claimed).toBe(0);
+    expect(result.cleaned).toBe(25);
+    expect(publish).not.toHaveBeenCalled();
+
+    const remaining = await prisma.albumOutboxEvent.findMany();
+    expect(remaining.map((row) => row.eventId).sort()).toEqual(
+      keepRows.map((row) => row.eventId).sort(),
+    );
+  });
+
+  it('caps a partial retention cleanup cycle and resumes on the next interval', async () => {
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    await prisma.albumOutboxEvent.createMany({
+      data: Array.from({ length: 25 }, () =>
+        outboxSeedRow({ eventId: randomUUID(), status: 'PUBLISHED', publishedAt: old }),
+      ),
+    });
+    const now = new Date();
+    let current = now;
+    const dispatcher = makeDispatcher({
+      publisher: { ensureConnected: vi.fn(async () => undefined), publish: vi.fn() },
+      clock: () => current,
+      settings: {
+        batchSize: 10,
+        cleanupMaxBatches: 2,
+        cleanupIntervalMs: 60_000,
+      },
+    });
+
+    const first = await dispatcher.runOnce();
+    expect(first.cleaned).toBe(20);
+    expect(await prisma.albumOutboxEvent.count()).toBe(5);
+
+    const beforeNextInterval = await dispatcher.runOnce();
+    expect(beforeNextInterval.cleaned).toBe(0);
+    expect(await prisma.albumOutboxEvent.count()).toBe(5);
+
+    current = new Date(now.getTime() + 60_000);
+    const resumed = await dispatcher.runOnce();
+    expect(resumed.cleaned).toBe(5);
+    expect(await prisma.albumOutboxEvent.count()).toBe(0);
+  });
+
+  it('retries retention cleanup after a database error without disabling future attempts', async () => {
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    await prisma.albumOutboxEvent.createMany({
+      data: Array.from({ length: 3 }, () =>
+        outboxSeedRow({ eventId: randomUUID(), status: 'PUBLISHED', publishedAt: old }),
+      ),
+    });
+    let shouldFail = true;
+    const flakyRepository = {
+      ...outboxRepository,
+      async deletePublishedBefore(cutoff: Date, batchSize: number): Promise<number> {
+        if (shouldFail) {
+          shouldFail = false;
+          throw new Error('database temporarily unavailable');
+        }
+        return outboxRepository.deletePublishedBefore(cutoff, batchSize);
+      },
+    };
+    const now = new Date();
+    const dispatcher = makeDispatcher({
+      repository: flakyRepository,
+      publisher: { ensureConnected: vi.fn(async () => undefined), publish: vi.fn() },
+      clock: () => now,
+      settings: { cleanupIntervalMs: 60_000 },
+    });
+
+    const failedCycle = await dispatcher.runOnce();
+    expect(failedCycle.cleaned).toBe(0);
+    expect(await prisma.albumOutboxEvent.count()).toBe(3);
+
+    const retriedCycle = await dispatcher.runOnce();
+    expect(retriedCycle.cleaned).toBe(3);
+    expect(await prisma.albumOutboxEvent.count()).toBe(0);
+  });
+
+  it('recovers expired outbox leases and fences transitions using stale lock tokens', async () => {
+    const album = await albumService.createAlbum(TEST_USER_ID, { title: 'Lease Recovery' });
+    const now = new Date(Date.now() + 5_000);
+    const leaseMs = 5_000;
+
+    const firstClaim = await outboxRepository.claimBatch({
+      workerId: 'worker-a',
+      batchSize: 10,
+      leaseMs,
+      now,
+    });
+    expect(firstClaim).toHaveLength(1);
+    const claimedEvent = firstClaim[0]!;
+    const tokenA = claimedEvent.lockToken!;
+    expect(tokenA).toBeTruthy();
+
+    const earlyClaim = await outboxRepository.claimBatch({
+      workerId: 'worker-b',
+      batchSize: 10,
+      leaseMs,
+      now: new Date(now.getTime() + leaseMs - 1),
+    });
+    expect(earlyClaim).toHaveLength(0);
+
+    const recoveredAt = new Date(now.getTime() + leaseMs + 1);
+    const recoveredClaim = await outboxRepository.claimBatch({
+      workerId: 'worker-b',
+      batchSize: 10,
+      leaseMs,
+      now: recoveredAt,
+    });
+    expect(recoveredClaim).toHaveLength(1);
+    const tokenB = recoveredClaim[0]!.lockToken!;
+    expect(tokenB).not.toBe(tokenA);
+
+    expect(
+      await outboxRepository.markPublished({
+        eventId: claimedEvent.eventId,
+        lockToken: tokenA,
+        now: recoveredAt,
+      }),
+    ).toBe(false);
+    const stillProcessing = await prisma.albumOutboxEvent.findUniqueOrThrow({
+      where: { eventId: claimedEvent.eventId },
+    });
+    expect(stillProcessing.status).toBe('PROCESSING');
+    expect(stillProcessing.lockedBy).toBe('worker-b');
+    expect(stillProcessing.lockToken).toBe(tokenB);
+
+    expect(
+      await outboxRepository.markPublished({
+        eventId: claimedEvent.eventId,
+        lockToken: tokenB,
+        now: recoveredAt,
+      }),
+    ).toBe(true);
+    const published = await prisma.albumOutboxEvent.findUniqueOrThrow({
+      where: { eventId: claimedEvent.eventId },
+    });
+    expect(published.status).toBe('PUBLISHED');
+    expect(published.payload).toMatchObject({ albumId: album.albumId });
   });
 });

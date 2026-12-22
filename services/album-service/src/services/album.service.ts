@@ -6,6 +6,7 @@ import { prisma } from '../lib/prisma';
 import { albumMediaRepository } from '../repositories/album-media.repository';
 import { albumRepository, type AlbumSortField, type SortOrder } from '../repositories/album.repository';
 import { outboxEventRepository } from '../repositories/outbox.repository';
+import { processedMediaEventRepository } from '../repositories/processed-media-event.repository';
 import { Errors } from '../utils/errors';
 import { buildPaginationMeta, type PaginationMeta } from '../utils/pagination';
 import { isAlbumMediaDuplicateViolation } from '../utils/prisma-errors';
@@ -75,12 +76,14 @@ export type TransactionRunner = <T>(
 type AlbumRepository = typeof albumRepository;
 type AlbumMediaRepository = typeof albumMediaRepository;
 type OutboxRepository = Pick<typeof outboxEventRepository, 'enqueue'>;
+type ProcessedEventsRepository = Pick<typeof processedMediaEventRepository, 'hasDeletionTombstone'>;
 type LogSink = Pick<typeof logger, 'debug' | 'info' | 'warn' | 'error'>;
 
 export interface AlbumServiceDependencies {
   albums?: AlbumRepository;
   albumMedia?: AlbumMediaRepository;
   outbox?: OutboxRepository;
+  processedEvents?: ProcessedEventsRepository;
   mediaClient?: MediaValidationClient;
   transact?: TransactionRunner;
   clock?: () => Date;
@@ -122,14 +125,15 @@ function assertOwner(album: Album, callerId: string): void {
  *
  * Ownership is always derived from the verified JWT `sub` passed in as
  * `callerId`; no client-supplied identity field is consulted. Every state
- * mutation and its outbox event are written in one database transaction, and
- * membership/ordering mutations lock the parent album row first so concurrent
- * writes serialize deterministically.
+ * mutation and its outbox event are written in one database transaction.
+ * Membership adds acquire the per-media transaction advisory lock before the
+ * parent album row lock, matching media.deletion cleanup lock ordering.
  */
 export class AlbumService {
   private readonly albums: AlbumRepository;
   private readonly albumMedia: AlbumMediaRepository;
   private readonly outbox: OutboxRepository;
+  private readonly processedEvents: ProcessedEventsRepository;
   private readonly mediaClient: MediaValidationClient;
   private readonly transact: TransactionRunner;
   private readonly clock: () => Date;
@@ -140,6 +144,7 @@ export class AlbumService {
     this.albums = dependencies.albums ?? albumRepository;
     this.albumMedia = dependencies.albumMedia ?? albumMediaRepository;
     this.outbox = dependencies.outbox ?? outboxEventRepository;
+    this.processedEvents = dependencies.processedEvents ?? processedMediaEventRepository;
     this.mediaClient = dependencies.mediaClient ?? mediaServiceClient;
     this.transact = dependencies.transact ?? defaultTransact;
     this.clock = dependencies.clock ?? (() => new Date());
@@ -357,6 +362,16 @@ export class AlbumService {
 
     try {
       const membership = await this.transact(async (tx) => {
+        // Never call Media Service while holding a database transaction. Lock
+        // order: per-media advisory lock first, then parent album row lock.
+        await this.albumMedia.lockMedia(input.mediaId, tx);
+
+        if (await this.processedEvents.hasDeletionTombstone(input.mediaId, tx)) {
+          throw Errors.conflict(
+            'Media item has been deleted and cannot be added to an album.',
+          );
+        }
+
         await this.lockOwnedAlbum(input.albumId, input.callerId, tx);
 
         const existing = await this.albumMedia.findByAlbumAndMedia(

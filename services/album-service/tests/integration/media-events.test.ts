@@ -6,10 +6,13 @@ import {
   type MediaEventsConsumerOptions,
 } from '../../src/consumers/media-events.consumer';
 import { getDlqName, getRetryQueueName } from '../../src/utils/retry';
+import { albumMediaRepository } from '../../src/repositories/album-media.repository';
+import { processedMediaEventRepository } from '../../src/repositories/processed-media-event.repository';
 import { AlbumService } from '../../src/services/album.service';
 import { MediaEventsService } from '../../src/services/media-events.service';
 import type { MediaValidationClient } from '../../src/services/media.client';
 import { TEST_USER_ID } from '../helpers/auth';
+import { deferred } from '../helpers/fake-amqp';
 import { useIntegrationLifecycle } from '../helpers/lifecycle';
 import {
   eventBody,
@@ -41,6 +44,20 @@ const mediaClient: MediaValidationClient = {
     return { mediaId, ownerId: TEST_USER_ID, status: 'READY' };
   },
 };
+
+async function waitForAdvisoryLockWaiter(): Promise<void> {
+  await waitForCondition(
+    async () => {
+      const rows = await prisma.$queryRaw<Array<{ count: number }>>`
+        SELECT count(*)::int AS "count"
+        FROM pg_locks
+        WHERE locktype = 'advisory' AND NOT granted
+      `;
+      return rows[0]?.count ?? 0;
+    },
+    { description: 'advisory lock waiter' },
+  );
+}
 
 describe('Album media event integration', () => {
   useIntegrationLifecycle();
@@ -123,6 +140,210 @@ describe('Media event cleanup (integration)', () => {
     expect(redelivered).toEqual({ action: 'ack', status: 'duplicate' });
     expect(await prisma.processedMediaEvent.count()).toBe(1);
     expect(await prisma.albumOutboxEvent.count()).toBe(outboxBefore);
+  });
+
+  it('lets an add holding the media lock commit before cleanup removes the membership', async () => {
+    const workingService = new AlbumService({ mediaClient, log: silentLog });
+    const album = await workingService.createAlbum(TEST_USER_ID, { title: 'Add First' });
+    const mediaId = randomUUID();
+
+    const insertReached = deferred<void>();
+    const releaseInsert = deferred<void>();
+    let paused = false;
+    const pausedAddService = new AlbumService({
+      mediaClient,
+      log: silentLog,
+      albumMedia: {
+        ...albumMediaRepository,
+        async insert(input, client) {
+          const inserted = await albumMediaRepository.insert(input, client);
+          if (!paused) {
+            paused = true;
+            insertReached.resolve();
+            await releaseInsert.promise;
+          }
+          return inserted;
+        },
+      },
+    });
+
+    const addPromise = pausedAddService.addAlbumMedia({
+      albumId: album.albumId,
+      callerId: TEST_USER_ID,
+      mediaId,
+      bearerToken: 'token',
+    });
+    await insertReached.promise;
+
+    const event = makeMediaEvent({
+      data: {
+        mediaId,
+        ownerId: TEST_USER_ID,
+        deletedAt: '2026-12-21T13:10:00.000Z',
+      },
+    });
+    const cleanupPromise = eventsService.ingestEvent(eventBody(event), 0, 5);
+
+    // Ensure cleanup is actually blocked on the media advisory lock before
+    // releasing the add transaction.
+    await waitForAdvisoryLockWaiter();
+    releaseInsert.resolve();
+
+    const added = await addPromise;
+    expect(added.mediaId).toBe(mediaId);
+    expect(await cleanupPromise).toEqual({ action: 'ack', status: 'applied' });
+
+    expect(await prisma.albumMedia.count({ where: { mediaId } })).toBe(0);
+    expect(await prisma.processedMediaEvent.count()).toBe(1);
+    expect(
+      await prisma.albumOutboxEvent.count({ where: { eventType: 'album.media_removed' } }),
+    ).toBe(0);
+  });
+
+  it('rejects an add that waits for cleanup and observes the committed deletion tombstone', async () => {
+    const workingService = new AlbumService({ mediaClient, log: silentLog });
+    const albumA = await workingService.createAlbum(TEST_USER_ID, { title: 'Cleanup First A' });
+    const albumB = await workingService.createAlbum(TEST_USER_ID, { title: 'Cleanup First B' });
+    const mediaId = randomUUID();
+    await workingService.addAlbumMedia({
+      albumId: albumA.albumId,
+      callerId: TEST_USER_ID,
+      mediaId,
+      bearerToken: 'token',
+    });
+
+    const recordReached = deferred<void>();
+    const releaseCleanup = deferred<void>();
+    const pausedCleanupService = new MediaEventsService({
+      log: silentLog,
+      processedEvents: {
+        async record(input, client) {
+          const inserted = await processedMediaEventRepository.record(input, client);
+          recordReached.resolve();
+          await releaseCleanup.promise;
+          return inserted;
+        },
+      },
+    });
+
+    const event = makeMediaEvent({
+      data: {
+        mediaId,
+        ownerId: TEST_USER_ID,
+        deletedAt: '2026-12-21T13:10:00.000Z',
+      },
+    });
+    const cleanupPromise = pausedCleanupService.ingestEvent(eventBody(event), 0, 5);
+    await recordReached.promise;
+
+    const mediaAddedBefore = await prisma.albumOutboxEvent.count({
+      where: { eventType: 'album.media_added' },
+    });
+    const addOutcomePromise = workingService
+      .addAlbumMedia({
+        albumId: albumB.albumId,
+        callerId: TEST_USER_ID,
+        mediaId,
+        bearerToken: 'token',
+      })
+      .then(
+        (value) => ({ status: 'fulfilled' as const, value }),
+        (error: unknown) => ({ status: 'rejected' as const, error }),
+      );
+
+    await waitForAdvisoryLockWaiter();
+    releaseCleanup.resolve();
+
+    expect(await cleanupPromise).toEqual({ action: 'ack', status: 'applied' });
+    const addOutcome = await addOutcomePromise;
+    expect(addOutcome.status).toBe('rejected');
+    if (addOutcome.status === 'rejected') {
+      expect(addOutcome.error).toMatchObject({ statusCode: 409, code: 'CONFLICT' });
+    }
+
+    expect(await prisma.albumMedia.count({ where: { albumId: albumB.albumId } })).toBe(0);
+    expect(await prisma.albumMedia.count({ where: { mediaId } })).toBe(0);
+    expect(
+      await prisma.albumOutboxEvent.count({ where: { eventType: 'album.media_added' } }),
+    ).toBe(mediaAddedBefore);
+    expect(
+      await prisma.processedMediaEvent.count({
+        where: { mediaId, eventType: 'media.deleted' },
+      }),
+    ).toBe(1);
+  });
+
+  it('rolls back failed cleanup state and succeeds on retry, retaining the tombstone', async () => {
+    const workingService = new AlbumService({ mediaClient, log: silentLog });
+    const album = await workingService.createAlbum(TEST_USER_ID, { title: 'Rollback' });
+    const keepA = randomUUID();
+    const deletedMedia = randomUUID();
+    const keepB = randomUUID();
+    for (const mediaId of [keepA, deletedMedia, keepB]) {
+      await workingService.addAlbumMedia({
+        albumId: album.albumId,
+        callerId: TEST_USER_ID,
+        mediaId,
+        bearerToken: 'token',
+      });
+    }
+
+    const failingCleanupService = new MediaEventsService({
+      log: silentLog,
+      albumMedia: {
+        ...albumMediaRepository,
+        async replacePositions() {
+          throw new Error('position compaction failed');
+        },
+      },
+    });
+    const event = makeMediaEvent({
+      data: {
+        mediaId: deletedMedia,
+        ownerId: TEST_USER_ID,
+        deletedAt: '2026-12-21T13:10:00.000Z',
+      },
+    });
+
+    expect(await failingCleanupService.ingestEvent(eventBody(event), 0, 5)).toEqual({
+      action: 'retry',
+      reasonCode: 'MEMBERSHIP_CLEANUP_DB_ERROR',
+    });
+    expect(await prisma.processedMediaEvent.count()).toBe(0);
+    const unchanged = await prisma.albumMedia.findMany({
+      where: { albumId: album.albumId },
+      orderBy: { position: 'asc' },
+    });
+    expect(unchanged.map((row) => [row.mediaId, row.position])).toEqual([
+      [keepA, 0],
+      [deletedMedia, 1],
+      [keepB, 2],
+    ]);
+
+    expect(await eventsService.ingestEvent(eventBody(event), 1, 5)).toEqual({
+      action: 'ack',
+      status: 'applied',
+    });
+    const compacted = await prisma.albumMedia.findMany({
+      where: { albumId: album.albumId },
+      orderBy: { position: 'asc' },
+    });
+    expect(compacted.map((row) => [row.mediaId, row.position])).toEqual([
+      [keepA, 0],
+      [keepB, 1],
+    ]);
+    expect(await prisma.processedMediaEvent.count()).toBe(1);
+
+    // The persistent tombstone prevents re-adding the deleted media.
+    await expect(
+      workingService.addAlbumMedia({
+        albumId: album.albumId,
+        callerId: TEST_USER_ID,
+        mediaId: deletedMedia,
+        bearerToken: 'token',
+      }),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'CONFLICT' });
+    expect(await prisma.albumMedia.count({ where: { mediaId: deletedMedia } })).toBe(0);
   });
 
   it('classifies malformed, unsupported and retryable media events deterministically', async () => {

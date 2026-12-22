@@ -1,4 +1,5 @@
 import type { ProcessedMediaEvent } from '@prisma/client';
+import { MEDIA_DELETED_EVENT } from '../events/media-events.schema';
 import { prisma } from '../lib/prisma';
 import type { DbClient } from './types';
 
@@ -41,5 +42,21 @@ export const processedMediaEventRepository = {
     client: DbClient = prisma,
   ): Promise<ProcessedMediaEvent | null> {
     return client.processedMediaEvent.findUnique({ where: { eventId } });
+  },
+
+  /**
+   * Persistent deletion tombstone lookup. `processed_media_events` rows are
+   * retained indefinitely, so a `media.deleted` record prevents any later add
+   * from recreating membership for the deleted media id.
+   */
+  async hasDeletionTombstone(
+    mediaId: string,
+    client: DbClient = prisma,
+  ): Promise<boolean> {
+    const existing = await client.processedMediaEvent.findFirst({
+      where: { mediaId, eventType: MEDIA_DELETED_EVENT },
+      select: { eventId: true },
+    });
+    return existing !== null;
   },
 };

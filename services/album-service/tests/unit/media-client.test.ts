@@ -174,6 +174,51 @@ describe('MediaServiceClient', () => {
     }
   });
 
+  it('times out while consuming a response body that never finishes', async () => {
+    const fetchFn = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          init?.signal?.addEventListener('abort', () => {
+            const error = new Error('The operation was aborted');
+            error.name = 'AbortError';
+            controller.error(error);
+          });
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    const client = new MediaServiceClient({
+      baseUrl: 'http://media:4004',
+      timeoutMs: 20,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    const outcome = await Promise.race([
+      client
+        .getMediaItem({ mediaId: MEDIA_ID, bearerToken: 'token' })
+        .then(
+          () => ({ kind: 'resolved' as const }),
+          (error: unknown) => ({ kind: 'rejected' as const, error }),
+        ),
+      new Promise<{ kind: 'test-timeout' }>((resolve) => {
+        setTimeout(() => resolve({ kind: 'test-timeout' }), 500);
+      }),
+    ]);
+
+    expect(outcome.kind).toBe('rejected');
+    if (outcome.kind === 'rejected') {
+      expect(outcome.error).toBeInstanceOf(AppError);
+      expect((outcome.error as AppError).statusCode).toBe(503);
+      expect((outcome.error as AppError).code).toBe('SERVICE_UNAVAILABLE');
+    }
+  });
+
   it('does not include the bearer token in errors', async () => {
     const client = new MediaServiceClient({
       baseUrl: 'http://media:4004',

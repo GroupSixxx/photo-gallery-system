@@ -457,6 +457,31 @@ describe('Album REST API (integration)', () => {
     });
   });
 
+  it('ignores a caller-supplied X-Request-Id and forwards its freshly generated id to Media', async () => {
+    const album = await createAlbum();
+    const mediaId = randomUUID();
+    const callerRequestId = '11111111-1111-4111-8111-111111111111';
+
+    const response = await request(app)
+      .post(`/api/v1/albums/${album.albumId}/media`)
+      .set(ownerAuth)
+      .set('X-Request-Id', callerRequestId)
+      .send({ mediaId });
+
+    expect(response.status).toBe(201);
+    expect(response.headers['x-request-id']).toMatch(UUID_PATTERN);
+    expect(response.headers['x-request-id']).not.toBe(callerRequestId);
+    expect(stub.requests).toHaveLength(1);
+    expect(stub.requests[0]!.headers['x-request-id']).toBe(
+      response.headers['x-request-id'],
+    );
+    expect(stub.requests[0]!.headers['x-request-id']).not.toBe(callerRequestId);
+
+    const events = await getOutbox();
+    const added = events.find((event) => event.eventType === 'album.media_added');
+    expect(added?.correlationId).toBe(response.headers['x-request-id']);
+  });
+
   it('rejects duplicate, failed, inaccessible, missing and unavailable media without state changes', async () => {
     const album = await createAlbum();
     const readyMedia = randomUUID();
