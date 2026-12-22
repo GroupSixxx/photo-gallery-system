@@ -86,7 +86,8 @@ export class TargetServiceClient implements TargetValidationClient {
   private async fetchAlbumTarget(input: ValidateTargetInput): Promise<ValidatedTarget> {
     const baseUrl = this.albumBaseUrlOverride ?? config.ALBUM_SERVICE_URL;
     const timeoutMs = this.albumTimeoutMsOverride ?? config.ALBUM_SERVICE_TIMEOUT_MS;
-    const url = new URL(`/api/v1/albums/${encodeURIComponent(input.targetId)}`, baseUrl);
+    const expectedTargetId = input.targetId.toLowerCase();
+    const url = new URL(`/api/v1/albums/${encodeURIComponent(expectedTargetId)}`, baseUrl);
 
     const body = await this.fetchJson(
       url,
@@ -98,21 +99,22 @@ export class TargetServiceClient implements TargetValidationClient {
     );
 
     const parsed = albumEnvelopeSchema.safeParse(body);
-    if (!parsed.success || parsed.data.data.albumId !== input.targetId) {
+    if (!parsed.success || parsed.data.data.albumId.toLowerCase() !== expectedTargetId) {
       throw Errors.serviceUnavailable('Album Service returned an invalid response.');
     }
 
     return {
       targetType: 'ALBUM',
-      targetId: parsed.data.data.albumId,
-      ownerId: parsed.data.data.ownerId,
+      targetId: parsed.data.data.albumId.toLowerCase(),
+      ownerId: parsed.data.data.ownerId.toLowerCase(),
     };
   }
 
   private async fetchMediaTarget(input: ValidateTargetInput): Promise<ValidatedTarget> {
     const baseUrl = this.mediaBaseUrlOverride ?? config.MEDIA_SERVICE_URL;
     const timeoutMs = this.mediaTimeoutMsOverride ?? config.MEDIA_SERVICE_TIMEOUT_MS;
-    const url = new URL(`/api/v1/media-items/${encodeURIComponent(input.targetId)}`, baseUrl);
+    const expectedTargetId = input.targetId.toLowerCase();
+    const url = new URL(`/api/v1/media-items/${encodeURIComponent(expectedTargetId)}`, baseUrl);
 
     const body = await this.fetchJson(
       url,
@@ -124,14 +126,14 @@ export class TargetServiceClient implements TargetValidationClient {
     );
 
     const parsed = mediaEnvelopeSchema.safeParse(body);
-    if (!parsed.success || parsed.data.data.mediaId !== input.targetId) {
+    if (!parsed.success || parsed.data.data.mediaId.toLowerCase() !== expectedTargetId) {
       throw Errors.serviceUnavailable('Media Service returned an invalid response.');
     }
 
     return {
       targetType: 'MEDIA',
-      targetId: parsed.data.data.mediaId,
-      ownerId: parsed.data.data.ownerId,
+      targetId: parsed.data.data.mediaId.toLowerCase(),
+      ownerId: parsed.data.data.ownerId.toLowerCase(),
       status: parsed.data.data.status,
     };
   }

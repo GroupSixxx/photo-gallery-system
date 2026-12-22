@@ -99,7 +99,11 @@ async function main(): Promise<void> {
       process.exit(1);
     });
 
-    setTimeout(() => process.exit(1), 15_000).unref();
+    // Force-exit deadline strictly exceeds outboxDispatcher.stop()
+    // (OUTBOX_CONFIRM_TIMEOUT_MS + 5_000) so Redis/Prisma cleanup still has
+    // headroom if in-flight broker confirms take their full timeout.
+    const forceExitTimeoutMs = Math.max(20_000, config.OUTBOX_CONFIRM_TIMEOUT_MS + 10_000);
+    setTimeout(() => process.exit(1), forceExitTimeoutMs).unref();
   };
 
   process.on('SIGTERM', () => shutdown('SIGTERM'));

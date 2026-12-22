@@ -15,18 +15,21 @@ const contentSchema = z
   .min(1, 'Comment content is required.')
   .max(2000, 'Comment content must be at most 2000 characters.');
 
+const canonicalUuidSchema = (message: string) =>
+  z.uuid(message).transform((value) => value.toLowerCase());
+
 export const commentIdParamsSchema = z
   .object({
-    commentId: z.uuid('commentId must be a valid UUID.'),
+    commentId: canonicalUuidSchema('commentId must be a valid UUID.'),
   })
   .strict();
 
 export const createCommentBodySchema = z
   .object({
     targetType: commentTargetTypeSchema,
-    targetId: z.uuid('targetId must be a valid UUID.'),
+    targetId: canonicalUuidSchema('targetId must be a valid UUID.'),
     content: contentSchema,
-    parentId: z.uuid('parentId must be a valid UUID.').nullable().optional(),
+    parentId: canonicalUuidSchema('parentId must be a valid UUID.').nullable().optional(),
   })
   .strict();
 
@@ -39,8 +42,8 @@ export const updateCommentBodySchema = z
 export const listCommentsQuerySchema = z
   .object({
     targetType: commentTargetTypeSchema,
-    targetId: z.uuid('targetId must be a valid UUID.'),
-    parentId: z.uuid('parentId must be a valid UUID.').optional(),
+    targetId: canonicalUuidSchema('targetId must be a valid UUID.'),
+    parentId: canonicalUuidSchema('parentId must be a valid UUID.').optional(),
     topLevelOnly: z
       .enum(['true', 'false'])
       .default('false')

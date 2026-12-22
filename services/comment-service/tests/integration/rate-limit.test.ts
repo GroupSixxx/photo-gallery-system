@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { config } from '../../src/config';
 import { redis } from '../../src/lib/redis';
 import { errorHandler } from '../../src/middleware/error-handler';
@@ -30,7 +30,7 @@ describe('Redis-backed rate limiting (integration)', () => {
     await clearTestRateLimitKeys();
   });
 
-  it('enforces fixed-window limits in real Redis under the test prefix and fails closed when unavailable', async () => {
+  it('enforces fixed-window limits in real Redis under the test prefix', async () => {
     const limiterName = `test-${randomUUID().slice(0, 8)}`;
     const app = express();
     app.use(requestContext);
@@ -52,5 +52,46 @@ describe('Redis-backed rate limiting (integration)', () => {
     expect(r3.status).toBe(429);
     expect(r3.body.error.code).toBe('RATE_LIMITED');
     expect(r3.headers['ratelimit-limit']).toBeDefined();
+  });
+
+  it('fails closed when Redis commands reject without allowing the protected handler to execute', async () => {
+    const limiterName = `fail-closed-${randomUUID().slice(0, 8)}`;
+    let handlerCalled = false;
+    const app = express();
+    app.use(requestContext);
+    app.get(
+      '/protected',
+      createRateLimiter({ name: limiterName, max: 10, windowMs: 60_000, enabled: true }),
+      (_req, res) => {
+        handlerCalled = true;
+        res.status(200).json({ ok: true });
+      },
+    );
+    app.use(errorHandler);
+
+    const redisCallSpy = vi
+      .spyOn(redis, 'call')
+      .mockRejectedValue(new Error('ECONNREFUSED redis://:secret@redis:6379'));
+
+    try {
+      const res = await request(app).get('/protected');
+
+      expect(handlerCalled).toBe(false);
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: 'An unexpected error occurred.',
+          requestId: res.headers['x-request-id'],
+        },
+      });
+    } finally {
+      redisCallSpy.mockRestore();
+    }
+
+    // Confirm Redis remains healthy and requests succeed again after restoration.
+    const recovered = await request(app).get('/protected');
+    expect(recovered.status).toBe(200);
+    expect(handlerCalled).toBe(true);
   });
 });

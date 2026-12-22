@@ -281,4 +281,43 @@ describe('Comment REST API (integration)', () => {
     expect(resUnavailable.status).toBe(503);
     expect(resUnavailable.body.error.code).toBe('SERVICE_UNAVAILABLE');
   });
+
+  it('normalizes uppercase album and media target IDs when upstream returns canonical lowercase UUIDs', async () => {
+    const ownerId = randomUUID().toLowerCase();
+    const albumId = randomUUID().toLowerCase();
+    const mediaId = randomUUID().toLowerCase();
+    const token = signTestAccessToken({ sub: ownerId });
+
+    stub.allowAlbum(albumId, ownerId);
+    stub.allowMedia(mediaId, ownerId, 'READY');
+
+    const createAlbumRes = await request(app)
+      .post('/api/v1/comments')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        targetType: 'ALBUM',
+        targetId: albumId.toUpperCase(),
+        content: 'Uppercase album target UUID',
+      });
+    expect(createAlbumRes.status).toBe(201);
+    expect(createAlbumRes.body.data.targetId).toBe(albumId);
+
+    const createMediaRes = await request(app)
+      .post('/api/v1/comments')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        targetType: 'MEDIA',
+        targetId: mediaId.toUpperCase(),
+        content: 'Uppercase media target UUID',
+      });
+    expect(createMediaRes.status).toBe(201);
+    expect(createMediaRes.body.data.targetId).toBe(mediaId);
+
+    const listMediaRes = await request(app)
+      .get(`/api/v1/comments?targetType=MEDIA&targetId=${mediaId.toUpperCase()}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(listMediaRes.status).toBe(200);
+    expect(listMediaRes.body.data).toHaveLength(1);
+    expect(listMediaRes.body.data[0].targetId).toBe(mediaId);
+  });
 });

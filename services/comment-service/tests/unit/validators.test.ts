@@ -72,6 +72,42 @@ describe('Comment validators', () => {
     ).toBe(false);
   });
 
+  it('normalizes uppercase UUIDs to canonical lowercase across params, body, and query', () => {
+    const rawTargetId = randomUUID().toUpperCase();
+    const rawParentId = randomUUID().toUpperCase();
+    const rawCommentId = randomUUID().toUpperCase();
+
+    expect(commentIdParamsSchema.parse({ commentId: rawCommentId })).toEqual({
+      commentId: rawCommentId.toLowerCase(),
+    });
+
+    expect(
+      createCommentBodySchema.parse({
+        targetType: 'ALBUM',
+        targetId: rawTargetId,
+        parentId: rawParentId,
+        content: 'Normalized UUID test',
+      }),
+    ).toEqual({
+      targetType: 'ALBUM',
+      targetId: rawTargetId.toLowerCase(),
+      parentId: rawParentId.toLowerCase(),
+      content: 'Normalized UUID test',
+    });
+
+    expect(
+      listCommentsQuerySchema.parse({
+        targetType: 'MEDIA',
+        targetId: rawTargetId,
+        parentId: rawParentId,
+      }),
+    ).toMatchObject({
+      targetType: 'MEDIA',
+      targetId: rawTargetId.toLowerCase(),
+      parentId: rawParentId.toLowerCase(),
+    });
+  });
+
   it('validates commentIdParamsSchema and listCommentsQuerySchema', () => {
     const id = randomUUID();
     expect(commentIdParamsSchema.parse({ commentId: id }).commentId).toBe(id);

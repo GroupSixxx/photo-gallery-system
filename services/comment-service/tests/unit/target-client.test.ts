@@ -39,6 +39,67 @@ describe('TargetServiceClient', () => {
     expect(result).toEqual({ targetType: 'ALBUM', targetId: albumId, ownerId });
   });
 
+  it('treats uppercase and lowercase forms of the same album/media UUID as identical while rejecting different UUIDs', async () => {
+    const canonicalAlbumId = randomUUID().toLowerCase();
+    const canonicalMediaId = randomUUID().toLowerCase();
+    const canonicalOwnerId = randomUUID().toLowerCase();
+
+    const albumClient = new TargetServiceClient({
+      albumBaseUrl,
+      mediaBaseUrl,
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({ data: { albumId: canonicalAlbumId, ownerId: canonicalOwnerId } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )) as typeof fetch,
+    });
+
+    await expect(
+      albumClient.validateTarget({
+        targetType: 'ALBUM',
+        targetId: canonicalAlbumId.toUpperCase(),
+        bearerToken: 'tok-upper',
+      }),
+    ).resolves.toEqual({
+      targetType: 'ALBUM',
+      targetId: canonicalAlbumId,
+      ownerId: canonicalOwnerId,
+    });
+
+    const mediaClient = new TargetServiceClient({
+      albumBaseUrl,
+      mediaBaseUrl,
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            data: { mediaId: canonicalMediaId, ownerId: canonicalOwnerId, status: 'READY' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )) as typeof fetch,
+    });
+
+    await expect(
+      mediaClient.validateTarget({
+        targetType: 'MEDIA',
+        targetId: canonicalMediaId.toUpperCase(),
+        bearerToken: 'tok-upper',
+      }),
+    ).resolves.toEqual({
+      targetType: 'MEDIA',
+      targetId: canonicalMediaId,
+      ownerId: canonicalOwnerId,
+      status: 'READY',
+    });
+
+    await expect(
+      albumClient.validateTarget({
+        targetType: 'ALBUM',
+        targetId: randomUUID(),
+        bearerToken: 'tok-mismatch',
+      }),
+    ).rejects.toMatchObject({ statusCode: 503, code: 'SERVICE_UNAVAILABLE' });
+  });
+
   it('maps 404 to ALBUM_NOT_FOUND or MEDIA_NOT_FOUND and 401/403 to FORBIDDEN', async () => {
     const id = randomUUID();
     const notFoundClient = new TargetServiceClient({
