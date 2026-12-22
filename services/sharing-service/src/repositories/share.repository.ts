@@ -157,6 +157,23 @@ export const shareRepository = {
     });
   },
 
+  async findNonRevokedUserGrant(
+    resourceType: ShareResourceType,
+    resourceId: string,
+    recipientUserId: string,
+    client: DbClient = prisma,
+  ): Promise<Share | null> {
+    return client.share.findFirst({
+      where: {
+        resourceType,
+        resourceId,
+        recipientUserId,
+        isPublic: false,
+        revokedAt: null,
+      },
+    });
+  },
+
   async findActivePublicTokenGrant(
     resourceType: ShareResourceType,
     resourceId: string,
@@ -250,7 +267,7 @@ export const shareRepository = {
     resourceId: string,
     revokedAt: Date,
     client: DbClient = prisma,
-  ): Promise<number> {
+  ): Promise<string[]> {
     const rows = await client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       UPDATE shares
       SET revoked_at = ${revokedAt},
@@ -260,7 +277,7 @@ export const shareRepository = {
         AND revoked_at IS NULL
       RETURNING id
     `);
-    return rows.length;
+    return rows.map((row) => row.id);
   },
 
   async recordAccessAudit(

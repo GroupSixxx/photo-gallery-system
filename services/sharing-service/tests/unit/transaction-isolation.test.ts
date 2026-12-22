@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { SharingService, type TransactionRunner } from '../../src/services/sharing.service';
 import { TargetEventsService } from '../../src/services/target-events.service';
+import { hashShareToken } from '../../src/utils/permissions';
 import { buildAlbumDeletedEventBuffer } from '../helpers/target-events';
 
 function makeShareRow(overrides: Record<string, unknown> = {}) {
@@ -25,11 +26,19 @@ function makeShareRow(overrides: Record<string, unknown> = {}) {
 }
 
 describe('Explicit READ COMMITTED transaction isolation', () => {
-  it('passes ReadCommitted isolation on createShare, updateShare, revokeShare, and checkAccess', async () => {
+  it('passes ReadCommitted isolation on createShare, updateShare, revokeShare, resolvePublicShare, and checkAccess', async () => {
     const ownerId = randomUUID();
     const recipientUserId = randomUUID();
     const resourceId = randomUUID();
     const shareRow = makeShareRow({ ownerId, recipientUserId, resourceId });
+    const rawToken = 'public-token-0123456789abcdef0123456789';
+    const publicShareRow = makeShareRow({
+      ownerId,
+      recipientUserId: null,
+      resourceId,
+      isPublic: true,
+      tokenHash: hashShareToken(rawToken),
+    });
 
     const observedOptions: Array<{ isolationLevel?: Prisma.TransactionIsolationLevel } | undefined> = [];
     const transact: TransactionRunner = async (callback, options) => {
@@ -43,11 +52,12 @@ describe('Explicit READ COMMITTED transaction isolation', () => {
         create: vi.fn().mockResolvedValue(shareRow),
         findById: vi.fn().mockResolvedValue(shareRow),
         findByIdForUpdate: vi.fn().mockResolvedValue(shareRow),
-        findByTokenHash: vi.fn().mockResolvedValue(null),
-        findActiveUserGrant: vi
+        findByTokenHash: vi
           .fn()
-          .mockResolvedValueOnce(null)
-          .mockResolvedValueOnce(shareRow),
+          .mockResolvedValueOnce(publicShareRow)
+          .mockResolvedValueOnce(null),
+        findActiveUserGrant: vi.fn().mockResolvedValue(shareRow),
+        findNonRevokedUserGrant: vi.fn().mockResolvedValue(null),
         listOutgoing: vi.fn(),
         listIncoming: vi.fn(),
         updateGrant: vi.fn().mockResolvedValue({ ...shareRow, permission: 'EDIT' }),
@@ -85,13 +95,14 @@ describe('Explicit READ COMMITTED transaction isolation', () => {
 
     await service.updateShare(ownerId, shareRow.id, { permission: 'EDIT' });
     await service.revokeShare(ownerId, shareRow.id);
+    await service.resolvePublicShare({ shareToken: rawToken });
     await service.checkAccess(recipientUserId, {
       resourceType: 'ALBUM',
       resourceId,
       requiredPermission: 'VIEW',
     });
 
-    expect(observedOptions).toHaveLength(4);
+    expect(observedOptions).toHaveLength(5);
     for (const option of observedOptions) {
       expect(option?.isolationLevel).toBe('ReadCommitted');
     }
@@ -107,10 +118,13 @@ describe('Explicit READ COMMITTED transaction isolation', () => {
     const targetService = new TargetEventsService({
       shares: {
         lockResource: vi.fn().mockResolvedValue(undefined),
-        revokeAllForResource: vi.fn().mockResolvedValue(1),
+        revokeAllForResource: vi.fn().mockResolvedValue([randomUUID()]),
       },
       processedEvents: {
         record: vi.fn().mockResolvedValue(true),
+      },
+      outbox: {
+        enqueue: vi.fn().mockResolvedValue(undefined),
       },
       transact,
     });

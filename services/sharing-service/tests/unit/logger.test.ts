@@ -11,6 +11,7 @@ describe('Logger sensitive data redaction', () => {
       dbUrl: 'postgresql://sharing_service:SecretPass@127.0.0.1:5436/sharing_db',
       amqpUrl: 'amqps://user:SecretAmqp@broker:5671',
       rawHeader: 'Bearer header.payload.signature',
+      redisError: 'ECONNREFUSED 127.0.0.1:6380 password=secret',
       nested: {
         jwt: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature',
         requestId: 'req-123',
@@ -24,6 +25,7 @@ describe('Logger sensitive data redaction', () => {
     expect(redacted.dbUrl).toBe('postgresql://[REDACTED]@127.0.0.1:5436/sharing_db');
     expect(redacted.amqpUrl).toBe('amqps://[REDACTED]@broker:5671');
     expect(redacted.rawHeader).toBe('Bearer [REDACTED]');
+    expect(redacted.redisError).toBe('ECONNREFUSED 127.0.0.1:6380 password=[REDACTED]');
 
     const nested = redacted.nested as Record<string, unknown>;
     expect(nested.jwt).toBe('[REDACTED]');

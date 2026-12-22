@@ -12,6 +12,7 @@ import {
 } from 'vitest';
 import { createApp } from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
+import { shareRepository } from '../../src/repositories/share.repository';
 import {
   TargetServiceClient,
   targetServiceClient,
@@ -190,13 +191,12 @@ describe('Sharing API integration tests', () => {
       .set('Authorization', `Bearer ${recipientToken}`)
       .expect(403);
 
-    // Verify sharing.created outbox event was enqueued in same tx
     const outbox = await prisma.sharingOutboxEvent.findMany();
     expect(outbox).toHaveLength(1);
     expect(outbox[0]?.eventType).toBe('sharing.created');
   });
 
-  it('creates public link storing only SHA-256 hash, updates permission/expiration, resolves, and revokes', async () => {
+  it('creates public link storing only SHA-256 hash, audits resolutions cleanly, updates, and revokes', async () => {
     const ownerId = randomUUID();
     const mediaId = randomUUID();
     stub.allowMedia(mediaId, ownerId);
@@ -223,7 +223,7 @@ describe('Sharing API integration tests', () => {
     expect(stored.tokenHash).toBe(hashShareToken(created.shareToken));
     expect(stored.tokenHash).not.toBe(created.shareToken);
 
-    // Resolve public token anonymously
+    // Resolve public token anonymously -> persists allowed audit without storing raw token
     const resolveRes = await request(app)
       .post('/api/v1/sharing/public/resolve')
       .send({ shareToken: created.shareToken })
@@ -236,6 +236,26 @@ describe('Sharing API integration tests', () => {
       permission: 'VIEW',
       isPublic: true,
     });
+
+    const allowedAudits = await prisma.shareAccessAudit.findMany({ where: { shareId: created.id } });
+    expect(allowedAudits).toHaveLength(1);
+    expect(allowedAudits[0]).toMatchObject({
+      shareId: created.id,
+      grantedBy: 'PUBLIC_LINK',
+      allowed: true,
+      permissionGranted: 'VIEW',
+      requiredPermission: 'VIEW',
+    });
+
+    // Failure of audit persistence must reject and never return resolved share
+    const auditSpy = vi
+      .spyOn(shareRepository, 'recordAccessAudit')
+      .mockRejectedValueOnce(new Error('audit write failed'));
+    const failedAuditRes = await request(app)
+      .post('/api/v1/sharing/public/resolve')
+      .send({ shareToken: created.shareToken });
+    expect(failedAuditRes.status).toBe(500);
+    auditSpy.mockRestore();
 
     // Update permission to COMMENT and clear expiration
     const patchRes = await request(app)
@@ -258,11 +278,23 @@ describe('Sharing API integration tests', () => {
       .set('Authorization', `Bearer ${ownerToken}`)
       .expect(200);
 
-    // Revoked public link is no longer resolvable; revoked share cannot be updated
+    // Revoked public link is no longer resolvable and records a denied audit
     await request(app)
       .post('/api/v1/sharing/public/resolve')
       .send({ shareToken: created.shareToken })
       .expect(404);
+
+    const auditsAfterRevoke = await prisma.shareAccessAudit.findMany({
+      where: { shareId: created.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(auditsAfterRevoke).toHaveLength(2);
+    expect(auditsAfterRevoke[1]).toMatchObject({
+      allowed: false,
+      grantedBy: null,
+      permissionGranted: null,
+    });
+
     await request(app)
       .patch(`/api/v1/sharing/shares/${created.id}`)
       .set('Authorization', `Bearer ${ownerToken}`)
@@ -277,7 +309,7 @@ describe('Sharing API integration tests', () => {
     ]);
   });
 
-  it('enforces permission hierarchy, expiration, highest combined grant, and audits in access-checks', async () => {
+  it('enforces permission hierarchy, ShareGrantSource.BOTH, expiration, and audits in access-checks', async () => {
     const ownerId = randomUUID();
     const userId = randomUUID();
     const albumId = randomUUID();
@@ -338,7 +370,24 @@ describe('Sharing API integration tests', () => {
       reason: 'INSUFFICIENT_PERMISSION',
     });
 
-    // Combined user + public token resolves highest grant (EDIT via PUBLIC_LINK)
+    // Combined user (COMMENT) + public (EDIT) when requiring COMMENT -> BOTH satisfy -> grantedBy='BOTH'
+    const bothCommentCheck = await request(app)
+      .post('/api/v1/sharing/access-checks')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({
+        resourceType: 'ALBUM',
+        resourceId: albumId,
+        requiredPermission: 'COMMENT',
+        shareToken: publicToken,
+      })
+      .expect(200);
+    expect(bothCommentCheck.body.data).toMatchObject({
+      allowed: true,
+      effectivePermission: 'EDIT',
+      grantedBy: 'BOTH',
+    });
+
+    // Combined user (COMMENT) + public (EDIT) when requiring EDIT -> only PUBLIC_LINK satisfies
     const combinedEditCheck = await request(app)
       .post('/api/v1/sharing/access-checks')
       .set('Authorization', `Bearer ${userToken}`)
@@ -357,7 +406,7 @@ describe('Sharing API integration tests', () => {
 
     // Expired public share denies resolution (403 SHARE_EXPIRED) and access-check (SHARE_EXPIRED)
     const expiredToken = 'expired-public-token-0123456789abcdef';
-    await prisma.share.create({
+    const expiredPublicShare = await prisma.share.create({
       data: {
         id: randomUUID(),
         resourceType: 'ALBUM',
@@ -392,7 +441,166 @@ describe('Sharing API integration tests', () => {
       reason: 'SHARE_EXPIRED',
     });
 
+    const resolvedAudits = await prisma.shareAccessAudit.findMany({
+      where: { shareId: expiredPublicShare.id },
+    });
+    expect(resolvedAudits).toHaveLength(1);
+    expect(resolvedAudits[0]?.allowed).toBe(false);
+
     const audits = await prisma.shareAccessAudit.findMany();
-    expect(audits).toHaveLength(4);
+    expect(audits).toHaveLength(6);
+  });
+
+  it('recreates an expired user share atomically while preserving history and emitting revocation/creation events', async () => {
+    const ownerId = randomUUID();
+    const recipientId = randomUUID();
+    const albumId = randomUUID();
+    stub.allowAlbum(albumId, ownerId);
+
+    const ownerToken = signTestAccessToken({ sub: ownerId });
+    const recipientToken = signTestAccessToken({ sub: recipientId });
+
+    const expiredShareId = randomUUID();
+    await prisma.share.create({
+      data: {
+        id: expiredShareId,
+        resourceType: 'ALBUM',
+        resourceId: albumId,
+        ownerId,
+        recipientUserId: recipientId,
+        permission: 'VIEW',
+        isPublic: false,
+        tokenHash: null,
+        expiresAt: new Date(Date.now() - 120_000),
+      },
+    });
+
+    // Recreate share for the same recipient and album -> must succeed (201)
+    const recreateRes = await request(app)
+      .post('/api/v1/sharing/shares')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        resourceType: 'ALBUM',
+        resourceId: albumId,
+        permission: 'EDIT',
+        isPublic: false,
+        recipientUserId: recipientId,
+      })
+      .expect(201);
+
+    const newShare = recreateRes.body.data;
+    expect(newShare.id).not.toBe(expiredShareId);
+    expect(newShare.permission).toBe('EDIT');
+    expect(newShare.status).toBe('active');
+
+    // Old share is preserved as revoked history
+    const oldShare = await prisma.share.findUniqueOrThrow({ where: { id: expiredShareId } });
+    expect(oldShare.revokedAt).not.toBeNull();
+
+    // Outbox contains sharing.revoked (for superseded grant) + sharing.created (for new grant)
+    const outbox = await prisma.sharingOutboxEvent.findMany({ orderBy: { sequence: 'asc' } });
+    expect(outbox.map((e) => e.eventType)).toEqual(['sharing.revoked', 'sharing.created']);
+    expect((outbox[0]?.payload as { shareId: string }).shareId).toBe(expiredShareId);
+    expect((outbox[1]?.payload as { shareId: string }).shareId).toBe(newShare.id);
+
+    // Recipient access check now grants EDIT
+    const check = await request(app)
+      .post('/api/v1/sharing/access-checks')
+      .set('Authorization', `Bearer ${recipientToken}`)
+      .send({ resourceType: 'ALBUM', resourceId: albumId, requiredPermission: 'EDIT' })
+      .expect(200);
+    expect(check.body.data).toMatchObject({
+      allowed: true,
+      effectivePermission: 'EDIT',
+      shareId: newShare.id,
+      grantedBy: 'USER_SHARE',
+    });
+  });
+
+  it('supports active, expired, revoked, and all status filters on outgoing/incoming listings and PATCH on expired shares', async () => {
+    const ownerId = randomUUID();
+    const recipientId = randomUUID();
+    const albumActive = randomUUID();
+    const albumExpired = randomUUID();
+    const albumRevoked = randomUUID();
+
+    const ownerToken = signTestAccessToken({ sub: ownerId });
+    const recipientToken = signTestAccessToken({ sub: recipientId });
+
+    const now = Date.now();
+    await prisma.share.createMany({
+      data: [
+        {
+          id: randomUUID(),
+          resourceType: 'ALBUM',
+          resourceId: albumActive,
+          ownerId,
+          recipientUserId: recipientId,
+          permission: 'VIEW',
+          isPublic: false,
+          expiresAt: new Date(now + 3_600_000),
+        },
+        {
+          id: albumExpired,
+          resourceType: 'ALBUM',
+          resourceId: albumExpired,
+          ownerId,
+          recipientUserId: recipientId,
+          permission: 'COMMENT',
+          isPublic: false,
+          expiresAt: new Date(now - 60_000),
+        },
+        {
+          id: randomUUID(),
+          resourceType: 'ALBUM',
+          resourceId: albumRevoked,
+          ownerId,
+          recipientUserId: recipientId,
+          permission: 'EDIT',
+          isPublic: false,
+          revokedAt: new Date(now - 30_000),
+        },
+      ],
+    });
+
+    for (const [status, expectedCount, expectedStatus] of [
+      ['active', 1, 'active'],
+      ['expired', 1, 'expired'],
+      ['revoked', 1, 'revoked'],
+      ['all', 3, undefined],
+    ] as const) {
+      const outRes = await request(app)
+        .get(`/api/v1/sharing/shares?status=${status}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(200);
+      expect(outRes.body.data).toHaveLength(expectedCount);
+      if (expectedStatus) {
+        expect(outRes.body.data[0].status).toBe(expectedStatus);
+      }
+
+      const inRes = await request(app)
+        .get(`/api/v1/sharing/shares/incoming?status=${status}`)
+        .set('Authorization', `Bearer ${recipientToken}`)
+        .expect(200);
+      expect(inRes.body.data).toHaveLength(expectedCount);
+    }
+
+    // PATCH changing only permission on an already-expired share keeps status='expired'
+    const patchPermOnly = await request(app)
+      .patch(`/api/v1/sharing/shares/${albumExpired}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ permission: 'EDIT' })
+      .expect(200);
+    expect(patchPermOnly.body.data.permission).toBe('EDIT');
+    expect(patchPermOnly.body.data.status).toBe('expired');
+
+    // PATCH extending expiresAt into the future reactivates the share
+    const futureIso = new Date(now + 7_200_000).toISOString();
+    const patchExtend = await request(app)
+      .patch(`/api/v1/sharing/shares/${albumExpired}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ expiresAt: futureIso })
+      .expect(200);
+    expect(patchExtend.body.data.status).toBe('active');
   });
 });

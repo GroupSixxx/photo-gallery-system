@@ -58,6 +58,7 @@ export interface NormalizedTargetDeletedEvent {
   eventId: string;
   eventType: typeof ALBUM_DELETED_EVENT | typeof MEDIA_DELETED_EVENT;
   eventVersion: typeof TARGET_EVENT_VERSION;
+  correlationId?: string;
   resourceType: ShareResourceType;
   resourceId: string;
   deletedAt: Date;
@@ -101,6 +102,7 @@ export function parseTargetEventMessage(
         eventId: parsed.data.eventId.toLowerCase(),
         eventType: parsed.data.eventType,
         eventVersion: parsed.data.version,
+        ...(parsed.data.correlationId ? { correlationId: parsed.data.correlationId } : {}),
         resourceType: 'ALBUM',
         resourceId: parsed.data.data.albumId.toLowerCase(),
         deletedAt: new Date(parsed.data.data.deletedAt),
@@ -129,6 +131,7 @@ export function parseTargetEventMessage(
       eventId: parsed.data.eventId.toLowerCase(),
       eventType: parsed.data.eventType,
       eventVersion: parsed.data.version,
+      ...(parsed.data.correlationId ? { correlationId: parsed.data.correlationId } : {}),
       resourceType: 'MEDIA',
       resourceId: parsed.data.data.mediaId.toLowerCase(),
       deletedAt: new Date(parsed.data.data.deletedAt),

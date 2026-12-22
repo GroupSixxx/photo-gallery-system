@@ -106,6 +106,7 @@ export interface SharingServiceDependencies {
     | 'findByIdForUpdate'
     | 'findByTokenHash'
     | 'findActiveUserGrant'
+    | 'findNonRevokedUserGrant'
     | 'listOutgoing'
     | 'listIncoming'
     | 'updateGrant'
@@ -251,16 +252,38 @@ export class SharingService {
           }
 
           if (!input.isPublic && recipientUserId) {
-            const existing = await this.shares.findActiveUserGrant(
+            const existing = await this.shares.findNonRevokedUserGrant(
               validatedTarget.resourceType,
               validatedTarget.resourceId,
               recipientUserId,
-              now,
               tx,
             );
             if (existing) {
-              throw Errors.conflict(
-                'An active share already exists for this recipient and resource.',
+              const isExpired = existing.expiresAt !== null && existing.expiresAt <= now;
+              if (!isExpired) {
+                throw Errors.conflict(
+                  'An active share already exists for this recipient and resource.',
+                );
+              }
+
+              // Supersede the expired non-revoked grant atomically so the old
+              // record remains preserved for history/audit, Reporting active-share
+              // counts reconcile, and uq_shares_active_user_grant permits replacement.
+              const revokedExpired = await this.shares.revoke(existing.id, now, tx);
+              await this.outbox.enqueue(
+                {
+                  eventId: this.generateId(),
+                  eventType: SHARING_EVENT_TYPES.REVOKED,
+                  correlationId: context.requestId,
+                  occurredAt: now,
+                  payload: {
+                    shareId: revokedExpired.id,
+                    resourceType: revokedExpired.resourceType,
+                    resourceId: revokedExpired.resourceId,
+                    revokedAt: now.toISOString(),
+                  },
+                },
+                tx,
               );
             }
           }
@@ -526,43 +549,113 @@ export class SharingService {
 
   async resolvePublicShare(
     input: ResolvePublicShareBody,
+    actorUserId: string | null = null,
   ): Promise<PublicShareResolutionView> {
     const now = this.clock();
+    const normalizedActorId = actorUserId ? actorUserId.toLowerCase() : null;
     const tokenHash = hashShareToken(input.shareToken);
 
-    const share = await this.shares.findByTokenHash(tokenHash);
-    if (!share || share.revokedAt !== null) {
-      throw Errors.notFound('Share link was not found.');
-    }
+    const outcome = await this.transact<
+      | { kind: 'allowed'; data: PublicShareResolutionView }
+      | { kind: 'not_found' | 'expired' }
+    >(
+      async (tx) => {
+        const share = await this.shares.findByTokenHash(tokenHash, tx);
+        if (!share) {
+          return { kind: 'not_found' };
+        }
 
-    if (
-      (input.resourceType !== undefined && share.resourceType !== input.resourceType) ||
-      (input.resourceId !== undefined && share.resourceId !== input.resourceId)
-    ) {
-      throw Errors.notFound('Share link was not found.');
-    }
+        if (
+          (input.resourceType !== undefined && share.resourceType !== input.resourceType) ||
+          (input.resourceId !== undefined && share.resourceId !== input.resourceId)
+        ) {
+          return { kind: 'not_found' };
+        }
 
-    const tombstoned = await this.processedEvents.hasDeletionTombstone(
-      share.resourceType,
-      share.resourceId,
+        const tombstoned = await this.processedEvents.hasDeletionTombstone(
+          share.resourceType,
+          share.resourceId,
+          tx,
+        );
+
+        if (share.revokedAt !== null || tombstoned) {
+          await this.shares.recordAccessAudit(
+            {
+              id: this.generateId(),
+              shareId: share.id,
+              resourceType: share.resourceType,
+              resourceId: share.resourceId,
+              actorUserId: normalizedActorId,
+              grantedBy: null,
+              allowed: false,
+              permissionGranted: null,
+              requiredPermission: 'VIEW',
+              createdAt: now,
+            },
+            tx,
+          );
+          return { kind: 'not_found' };
+        }
+
+        if (share.expiresAt !== null && share.expiresAt <= now) {
+          await this.shares.recordAccessAudit(
+            {
+              id: this.generateId(),
+              shareId: share.id,
+              resourceType: share.resourceType,
+              resourceId: share.resourceId,
+              actorUserId: normalizedActorId,
+              grantedBy: null,
+              allowed: false,
+              permissionGranted: null,
+              requiredPermission: 'VIEW',
+              createdAt: now,
+            },
+            tx,
+          );
+          return { kind: 'expired' };
+        }
+
+        await this.shares.recordAccessAudit(
+          {
+            id: this.generateId(),
+            shareId: share.id,
+            resourceType: share.resourceType,
+            resourceId: share.resourceId,
+            actorUserId: normalizedActorId,
+            grantedBy: 'PUBLIC_LINK',
+            allowed: true,
+            permissionGranted: share.permission,
+            requiredPermission: 'VIEW',
+            createdAt: now,
+          },
+          tx,
+        );
+
+        return {
+          kind: 'allowed',
+          data: {
+            shareId: share.id,
+            resourceType: share.resourceType,
+            resourceId: share.resourceId,
+            ownerId: share.ownerId,
+            permission: share.permission,
+            isPublic: true,
+            expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+          },
+        };
+      },
+      { isolationLevel: 'ReadCommitted' },
     );
-    if (tombstoned) {
-      throw Errors.notFound('Share link was not found.');
-    }
 
-    if (share.expiresAt !== null && share.expiresAt <= now) {
-      throw Errors.shareExpired('Share link has expired.');
+    switch (outcome.kind) {
+      case 'not_found':
+        throw Errors.notFound('Share link was not found.');
+      case 'expired':
+        throw Errors.shareExpired('Share link has expired.');
+      case 'allowed':
+        return outcome.data;
     }
-
-    return {
-      shareId: share.id,
-      resourceType: share.resourceType,
-      resourceId: share.resourceId,
-      ownerId: share.ownerId,
-      permission: share.permission,
-      isPublic: true,
-      expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
-    };
   }
 
   /**
@@ -643,8 +736,6 @@ export class SharingService {
         }
 
         let winningShare: Share | null = userGrant;
-        let grantedBy: ShareGrantSource | null = userGrant ? 'USER_SHARE' : null;
-
         if (activePublicGrant) {
           if (
             !winningShare ||
@@ -652,7 +743,6 @@ export class SharingService {
               permissionRank(winningShare.permission)
           ) {
             winningShare = activePublicGrant;
-            grantedBy = 'PUBLIC_LINK';
           }
         }
 
@@ -660,6 +750,24 @@ export class SharingService {
         const allowed =
           effectivePermission !== null &&
           hasRequiredPermission(effectivePermission, input.requiredPermission);
+
+        const userGrantSatisfies =
+          userGrant !== null &&
+          hasRequiredPermission(userGrant.permission, input.requiredPermission);
+        const publicGrantSatisfies =
+          activePublicGrant !== null &&
+          hasRequiredPermission(activePublicGrant.permission, input.requiredPermission);
+
+        let grantedBy: ShareGrantSource | null = null;
+        if (allowed) {
+          if (userGrantSatisfies && publicGrantSatisfies) {
+            grantedBy = 'BOTH';
+          } else if (winningShare === activePublicGrant) {
+            grantedBy = 'PUBLIC_LINK';
+          } else if (winningShare === userGrant) {
+            grantedBy = 'USER_SHARE';
+          }
+        }
 
         let reason: AccessDeniedReason | undefined;
         if (!allowed) {
@@ -679,7 +787,7 @@ export class SharingService {
             resourceType: input.resourceType,
             resourceId: input.resourceId,
             actorUserId: normalizedActorId,
-            grantedBy: allowed ? grantedBy : null,
+            grantedBy,
             allowed,
             permissionGranted: effectivePermission,
             requiredPermission: input.requiredPermission,
@@ -692,7 +800,7 @@ export class SharingService {
           allowed,
           effectivePermission,
           requiredPermission: input.requiredPermission,
-          grantedBy: allowed ? grantedBy : null,
+          grantedBy,
           shareId: winningShare ? winningShare.id : null,
           ...(reason !== undefined ? { reason } : {}),
         };

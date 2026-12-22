@@ -1,10 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { Prisma, type ShareResourceType } from '@prisma/client';
 import {
   parseTargetEventMessage,
   type NormalizedTargetDeletedEvent,
 } from '../events/target-events.schema';
+import { SHARING_EVENT_TYPES } from '../events/types';
 import { logger } from '../lib/logger';
 import { prisma } from '../lib/prisma';
+import { outboxEventRepository } from '../repositories/outbox.repository';
 import { processedTargetEventRepository } from '../repositories/processed-target-event.repository';
 import { shareRepository } from '../repositories/share.repository';
 import { isProcessedTargetEventDuplicateViolation } from '../utils/prisma-errors';
@@ -29,8 +32,10 @@ export type TargetEventDecision =
 export interface TargetEventsServiceDependencies {
   shares?: Pick<typeof shareRepository, 'lockResource' | 'revokeAllForResource'>;
   processedEvents?: Pick<typeof processedTargetEventRepository, 'record'>;
+  outbox?: Pick<typeof outboxEventRepository, 'enqueue'>;
   transact?: TransactionRunner;
   clock?: () => Date;
+  generateId?: () => string;
   log?: Pick<typeof logger, 'debug' | 'info' | 'warn' | 'error'>;
 }
 
@@ -41,8 +46,9 @@ const defaultTransact: TransactionRunner = (callback, options) =>
  * Process consumed `album.deleted` and `media.deleted` events idempotently.
  *
  * Acquires the canonical per-resource advisory lock, records the `eventId` and
- * deletion tombstone in `processed_target_events`, and revokes all active shares
- * for that deleted resource inside one READ COMMITTED transaction.
+ * deletion tombstone in `processed_target_events`, revokes all active shares
+ * for that deleted resource, and atomically writes `sharing.revoked` outbox
+ * events for each affected share inside one READ COMMITTED transaction.
  */
 export class TargetEventsService {
   private readonly shares: Pick<
@@ -50,15 +56,19 @@ export class TargetEventsService {
     'lockResource' | 'revokeAllForResource'
   >;
   private readonly processedEvents: Pick<typeof processedTargetEventRepository, 'record'>;
+  private readonly outbox: Pick<typeof outboxEventRepository, 'enqueue'>;
   private readonly transact: TransactionRunner;
   private readonly clock: () => Date;
+  private readonly generateId: () => string;
   private readonly log: Pick<typeof logger, 'debug' | 'info' | 'warn' | 'error'>;
 
   constructor(dependencies: TargetEventsServiceDependencies = {}) {
     this.shares = dependencies.shares ?? shareRepository;
     this.processedEvents = dependencies.processedEvents ?? processedTargetEventRepository;
+    this.outbox = dependencies.outbox ?? outboxEventRepository;
     this.transact = dependencies.transact ?? defaultTransact;
     this.clock = dependencies.clock ?? (() => new Date());
+    this.generateId = dependencies.generateId ?? (() => randomUUID());
     this.log = dependencies.log ?? logger;
   }
 
@@ -158,12 +168,30 @@ export class TargetEventsService {
           return 'duplicate';
         }
 
-        await this.shares.revokeAllForResource(
+        const revokedShareIds = await this.shares.revokeAllForResource(
           event.resourceType,
           event.resourceId,
           now,
           tx,
         );
+
+        for (const shareId of revokedShareIds) {
+          await this.outbox.enqueue(
+            {
+              eventId: this.generateId(),
+              eventType: SHARING_EVENT_TYPES.REVOKED,
+              correlationId: event.correlationId,
+              occurredAt: now,
+              payload: {
+                shareId,
+                resourceType: event.resourceType,
+                resourceId: event.resourceId,
+                revokedAt: now.toISOString(),
+              },
+            },
+            tx,
+          );
+        }
 
         return 'applied';
       },

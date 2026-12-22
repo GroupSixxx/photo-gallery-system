@@ -1,15 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import * as amqp from 'amqplib';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { config } from '../../src/config';
 import { TargetEventsConsumer } from '../../src/consumers/target-events.consumer';
+import { OutboxDispatcher } from '../../src/events/outbox-dispatcher';
 import { prisma } from '../../src/lib/prisma';
+import {
+  closeEventPublisher,
+  connectEventPublisher,
+  publishSerializedEvent,
+} from '../../src/lib/rabbitmq';
 import { TargetEventsService } from '../../src/services/target-events.service';
 import { getDlqName } from '../../src/utils/retry';
 import { useIntegrationLifecycle } from '../helpers/lifecycle';
 import {
   cleanupConsumerQueues,
+  closeTestQueueHandle,
+  createTemporaryTestQueue,
+  type TestRabbitMqHandle,
   waitForNamedQueueMessage,
+  waitForQueueMessage,
 } from '../helpers/rabbitmq';
 import {
   buildAlbumDeletedEventBuffer,
@@ -50,22 +60,30 @@ describe('Target events consumer integration (PostgreSQL + RabbitMQ)', () => {
   const mediaExchange = `${config.MEDIA_EVENTS_EXCHANGE}.${testRunSuffix}`;
 
   const createdConsumers: TargetEventsConsumer[] = [];
+  let sharingQueueHandle: TestRabbitMqHandle | null = null;
 
   afterAll(async () => {
     await Promise.all(createdConsumers.map((c) => c.stop()));
+    await closeTestQueueHandle(sharingQueueHandle);
+    await closeEventPublisher();
     await cleanupConsumerQueues(config.RABBITMQ_URL, albumExchange, albumQueue, 2);
     await cleanupConsumerQueues(config.RABBITMQ_URL, mediaExchange, mediaQueue, 2);
   });
 
-  it('revokes all active shares on album.deleted and handles duplicate deliveries idempotently', async () => {
+  it('revokes active shares, emits non-duplicate sharing.revoked outbox events cleanly without token leaks, and publishes via outbox', async () => {
     const albumId = randomUUID();
     const otherAlbumId = randomUUID();
     const ownerId = randomUUID();
+    const share1Id = randomUUID();
+    const share2Id = randomUUID();
+
+    sharingQueueHandle = await createTemporaryTestQueue(config.RABBITMQ_EXCHANGE, 'sharing.#');
+    await connectEventPublisher();
 
     await prisma.share.createMany({
       data: [
         {
-          id: randomUUID(),
+          id: share1Id,
           resourceType: 'ALBUM',
           resourceId: albumId,
           ownerId,
@@ -74,7 +92,7 @@ describe('Target events consumer integration (PostgreSQL + RabbitMQ)', () => {
           isPublic: false,
         },
         {
-          id: randomUUID(),
+          id: share2Id,
           resourceType: 'ALBUM',
           resourceId: albumId,
           ownerId,
@@ -108,8 +126,14 @@ describe('Target events consumer integration (PostgreSQL + RabbitMQ)', () => {
     await consumer.start();
 
     const eventId = randomUUID();
-    const buffer = buildAlbumDeletedEventBuffer({ eventId, albumId, ownerId });
+    const buffer = buildAlbumDeletedEventBuffer({
+      eventId,
+      albumId,
+      ownerId,
+      correlationId: 'corr-del-1',
+    });
 
+    // Deliver twice to verify duplicate consumer delivery produces no duplicate revocation events
     await publishToExchange(albumExchange, 'album.deleted', buffer);
     await publishToExchange(albumExchange, 'album.deleted', buffer);
 
@@ -118,11 +142,15 @@ describe('Target events consumer integration (PostgreSQL + RabbitMQ)', () => {
       const revoked = await prisma.share.count({
         where: { resourceType: 'ALBUM', resourceId: albumId, revokedAt: { not: null } },
       });
-      if (revoked === 2) {
+      const outboxCount = await prisma.sharingOutboxEvent.count();
+      if (revoked === 2 && outboxCount === 2) {
         break;
       }
       await new Promise((r) => setTimeout(r, 40));
     }
+
+    // Small settle delay so duplicate message finishes idempotent handling
+    await new Promise((r) => setTimeout(r, 150));
 
     const revokedCount = await prisma.share.count({
       where: { resourceType: 'ALBUM', resourceId: albumId, revokedAt: { not: null } },
@@ -134,17 +162,42 @@ describe('Target events consumer integration (PostgreSQL + RabbitMQ)', () => {
     });
     expect(untouched).toBe(1);
 
+    const outboxRows = await prisma.sharingOutboxEvent.findMany({ orderBy: { sequence: 'asc' } });
+    expect(outboxRows).toHaveLength(2);
+    expect(outboxRows.map((r) => r.eventType)).toEqual(['sharing.revoked', 'sharing.revoked']);
+    const revokedPayloadIds = outboxRows.map((r) => (r.payload as { shareId: string }).shareId);
+    expect(new Set(revokedPayloadIds)).toEqual(new Set([share1Id, share2Id]));
+    for (const row of outboxRows) {
+      expect(row.correlationId).toBe('corr-del-1');
+      expect(JSON.stringify(row.payload)).not.toMatch(/shareToken|tokenHash|aaaaaaaa/);
+    }
+
+    // Dispatch outbox events to RabbitMQ and verify published messages
+    const dispatcher = new OutboxDispatcher({
+      publisher: {
+        ensureConnected: connectEventPublisher,
+        publish: publishSerializedEvent,
+      },
+    });
+    const dispatched = await dispatcher.runOnce();
+    expect(dispatched.published).toBe(2);
+
+    const m1 = JSON.parse((await waitForQueueMessage(sharingQueueHandle)).content.toString('utf8'));
+    const m2 = JSON.parse((await waitForQueueMessage(sharingQueueHandle)).content.toString('utf8'));
+    expect([m1.eventType, m2.eventType]).toEqual(['sharing.revoked', 'sharing.revoked']);
+
     const processed = await prisma.processedTargetEvent.findUnique({ where: { eventId } });
     expect(processed).not.toBeNull();
     expect(processed?.resourceId).toBe(albumId);
   });
 
-  it('routes transient errors through retry queue before succeeding, and dead-letters exhausted/invalid events', async () => {
+  it('routes transient errors through retry queue before succeeding, emits sharing.revoked on media.deleted, and dead-letters invalid events', async () => {
     const mediaId = randomUUID();
     const ownerId = randomUUID();
+    const shareId = randomUUID();
     await prisma.share.create({
       data: {
-        id: randomUUID(),
+        id: shareId,
         resourceType: 'MEDIA',
         resourceId: mediaId,
         ownerId,
@@ -202,9 +255,12 @@ describe('Target events consumer integration (PostgreSQL + RabbitMQ)', () => {
       }),
     ).toBe(1);
 
-    // Invalid payload routes straight to .dlq
-    const dlqSpy = vi.fn();
-    void dlqSpy;
+    const outbox = await prisma.sharingOutboxEvent.findMany();
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0]?.eventType).toBe('sharing.revoked');
+    expect((outbox[0]?.payload as { shareId: string }).shareId).toBe(shareId);
+
+    // Invalid payload routes straight to .dlq without emitting any outbox event
     await publishToExchange(mediaExchange, 'media.deleted', Buffer.from('{bad json', 'utf8'));
 
     const dlqMessage = await waitForNamedQueueMessage(

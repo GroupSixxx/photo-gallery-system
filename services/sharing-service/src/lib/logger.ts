@@ -19,6 +19,10 @@ const SENSITIVE_KEY_PATTERN =
 function redactSensitiveString(value: string): string {
   return value
     .replace(/((?:postgres(?:ql)?|amqps?|redis):\/\/)[^@\s/]+@/gi, '$1[REDACTED]@')
+    .replace(
+      /\b(authorization|password|passwd|secret|token|credential)s?\s*[:=]\s*[^\s,;'"]+/gi,
+      '$1=[REDACTED]',
+    )
     .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/g, 'Bearer [REDACTED]')
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, '[REDACTED_JWT]');
 }

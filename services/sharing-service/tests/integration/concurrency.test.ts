@@ -104,8 +104,6 @@ describe('PostgreSQL concurrency and advisory-lock serialization', () => {
         5,
       );
 
-      // Deterministically verify in pg_locks that the cleanup transaction is waiting
-      // on the exact same advisory lock (same classid & objid) before releasing holderTx.
       let contended: { holder: AdvisoryLockRow; waiter: AdvisoryLockRow } | null = null;
       const deadline = Date.now() + 5_000;
       while (Date.now() < deadline) {
@@ -208,6 +206,108 @@ describe('PostgreSQL concurrency and advisory-lock serialization', () => {
 
     expect(await prisma.share.count({ where: { revokedAt: null } })).toBe(1);
     expect(await prisma.sharingOutboxEvent.count()).toBe(1);
+  });
+
+  it('handles concurrent recreation of an expired user share safely with exact outbox and single replacement', async () => {
+    const ownerId = randomUUID();
+    const recipientId = randomUUID();
+    const albumId = randomUUID();
+    stub.allowAlbum(albumId, ownerId);
+
+    const expiredShareId = randomUUID();
+    await prisma.share.create({
+      data: {
+        id: expiredShareId,
+        resourceType: 'ALBUM',
+        resourceId: albumId,
+        ownerId,
+        recipientUserId: recipientId,
+        permission: 'VIEW',
+        isPublic: false,
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    });
+
+    const service = new SharingService();
+    const results = await Promise.allSettled([
+      service.createShare(
+        ownerId,
+        {
+          resourceType: 'ALBUM',
+          resourceId: albumId,
+          permission: 'COMMENT',
+          isPublic: false,
+          recipientUserId: recipientId,
+        },
+        { bearerToken: 't1' },
+      ),
+      service.createShare(
+        ownerId,
+        {
+          resourceType: 'ALBUM',
+          resourceId: albumId,
+          permission: 'EDIT',
+          isPublic: false,
+          recipientUserId: recipientId,
+        },
+        { bearerToken: 't2' },
+      ),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(((rejected[0] as PromiseRejectedResult).reason as AppError).statusCode).toBe(409);
+
+    expect(await prisma.share.count({ where: { revokedAt: null } })).toBe(1);
+    expect(await prisma.share.count()).toBe(2);
+
+    const outbox = await prisma.sharingOutboxEvent.findMany({ orderBy: { sequence: 'asc' } });
+    expect(outbox.map((e) => e.eventType)).toEqual(['sharing.revoked', 'sharing.created']);
+  });
+
+  it('guarantees zero surviving active shares when createShare races directly against album.deleted ingestion', async () => {
+    const ownerId = randomUUID();
+    const recipientId = randomUUID();
+    const albumId = randomUUID();
+    stub.allowAlbum(albumId, ownerId);
+
+    const sharingService = new SharingService();
+    const targetEventsService = new TargetEventsService();
+
+    const [createResult, deleteResult] = await Promise.allSettled([
+      sharingService.createShare(
+        ownerId,
+        {
+          resourceType: 'ALBUM',
+          resourceId: albumId,
+          permission: 'VIEW',
+          isPublic: false,
+          recipientUserId: recipientId,
+        },
+        { bearerToken: 't1' },
+      ),
+      targetEventsService.ingestEvent(
+        buildAlbumDeletedEventBuffer({ albumId, ownerId }),
+        'ALBUM',
+        0,
+        5,
+      ),
+    ]);
+
+    expect(deleteResult.status).toBe('fulfilled');
+    if (createResult.status === 'rejected') {
+      expect((createResult.reason as AppError).code).toBe('ALBUM_NOT_FOUND');
+    }
+
+    expect(await prisma.share.count({ where: { revokedAt: null } })).toBe(0);
+    if (createResult.status === 'fulfilled') {
+      const outboxTypes = (
+        await prisma.sharingOutboxEvent.findMany({ orderBy: { sequence: 'asc' } })
+      ).map((e) => e.eventType);
+      expect(outboxTypes).toEqual(['sharing.created', 'sharing.revoked']);
+    }
   });
 
   it('maintains consistent state across concurrent updateShare and revokeShare', async () => {

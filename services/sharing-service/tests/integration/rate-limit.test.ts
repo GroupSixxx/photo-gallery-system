@@ -8,6 +8,7 @@ import { redis } from '../../src/lib/redis';
 import { errorHandler } from '../../src/middleware/error-handler';
 import { createRateLimiter } from '../../src/middleware/rate-limit';
 import { requestContext } from '../../src/middleware/request-context';
+import { sharingService } from '../../src/services/sharing.service';
 import { signTestAccessToken } from '../helpers/auth';
 import { useIntegrationLifecycle } from '../helpers/lifecycle';
 
@@ -50,24 +51,30 @@ describe('Redis-backed rate limiting integration', () => {
     expect(blocked.body.error.code).toBe('RATE_LIMITED');
   });
 
-  it('fails closed when Redis commands reject during a protected request', async () => {
+  it('fails closed with 503 SERVICE_UNAVAILABLE without invoking protected handlers when Redis rejects', async () => {
     const originalEnabled = config.RATE_LIMIT_ENABLED;
     config.RATE_LIMIT_ENABLED = true;
 
     const app = createApp();
     const token = signTestAccessToken();
-    const spy = vi.spyOn(redis, 'call').mockRejectedValue(new Error('Redis connection closed'));
+    const redisSpy = vi
+      .spyOn(redis, 'call')
+      .mockRejectedValue(new Error('ECONNREFUSED 127.0.0.1:6380 password=secret'));
+    const listSpy = vi.spyOn(sharingService, 'listOutgoingShares');
 
     try {
       const response = await request(app)
         .get('/api/v1/sharing/shares')
         .set('Authorization', `Bearer ${token}`);
 
-      expect(spy).toHaveBeenCalled();
-      expect(response.status).toBe(500);
-      expect(response.body.error.code).toBe('INTERNAL_ERROR');
+      expect(redisSpy).toHaveBeenCalled();
+      expect(listSpy).not.toHaveBeenCalled();
+      expect(response.status).toBe(503);
+      expect(response.body.error.code).toBe('SERVICE_UNAVAILABLE');
+      expect(JSON.stringify(response.body)).not.toMatch(/ECONNREFUSED|6380|secret|redis/i);
     } finally {
-      spy.mockRestore();
+      listSpy.mockRestore();
+      redisSpy.mockRestore();
       config.RATE_LIMIT_ENABLED = originalEnabled;
     }
   });

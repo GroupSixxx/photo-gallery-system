@@ -94,6 +94,7 @@ export function createSharingRouter(): Router {
   router.post(
     '/public/resolve',
     publicLimiter,
+    optionalAuthenticate,
     validateBody(resolvePublicShareBodySchema),
     sharingController.resolvePublicShare,
   );

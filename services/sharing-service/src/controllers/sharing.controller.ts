@@ -75,6 +75,7 @@ export const sharingController = {
   async resolvePublicShare(req: Request, res: Response): Promise<void> {
     const resolved = await sharingService.resolvePublicShare(
       req.body as ResolvePublicShareBody,
+      req.auth?.sub ?? null,
     );
 
     res.status(200).json({ data: resolved });
