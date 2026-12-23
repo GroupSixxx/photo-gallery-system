@@ -5,8 +5,13 @@ PostgreSQL, Redis, RabbitMQ, MinIO, Mailpit, and Nginx. The infrastructure runs 
 developer machine with Docker Compose; nothing depends on hosted services, Supabase, Cloudinary, or
 any external platform.
 
-> Only infrastructure is defined here. Application microservices, workers, and the frontend are
-> implemented in later steps and are **not** part of `docker-compose.yml` yet.
+> [!NOTE]
+> **Updated for Phase 6D–6H:** `docker-compose.yml` now defines the core infrastructure **plus** all
+> nine application microservices (`api-gateway`, `auth-service`, `user-service`, `album-service`,
+> `media-service`, `comment-service`, `sharing-service`, `notification-service`,
+> `reporting-service`), their one-shot Prisma migrators, `image-processing-worker`, and least-privilege
+> MinIO policies (`infrastructure/minio/`). See [`infrastructure/rabbitmq/SECURITY_TOPOLOGY.md`](../infrastructure/rabbitmq/SECURITY_TOPOLOGY.md)
+> for the planned per-service RabbitMQ ACL matrix (D-17) and `scripts/e2e-smoke.mjs` for E2E checks.
 
 ---
 

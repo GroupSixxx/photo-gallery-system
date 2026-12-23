@@ -40,6 +40,9 @@ export interface SharingRevokedPayload {
   shareId: string;
   resourceType: ShareResourceType;
   resourceId: string;
+  /** Additive v1 fields so Notification Service can notify grantee without DB access (D-12). */
+  ownerId?: string;
+  recipientUserId?: string | null;
   revokedAt: string;
 }
 

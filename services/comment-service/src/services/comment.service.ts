@@ -12,6 +12,11 @@ import { outboxEventRepository } from '../repositories/outbox.repository';
 import { processedTargetEventRepository } from '../repositories/processed-target-event.repository';
 import { Errors } from '../utils/errors';
 import { buildPaginationMeta, type PaginationMeta } from '../utils/pagination';
+import { config } from '../config';
+import {
+  commentPermissionClient,
+  type CommentPermissionClient,
+} from './sharing.client';
 import {
   targetServiceClient,
   type TargetValidationClient,
@@ -91,6 +96,7 @@ export interface CommentServiceDependencies {
   outbox?: typeof outboxEventRepository;
   processedEvents?: typeof processedTargetEventRepository;
   targetClient?: TargetValidationClient;
+  sharingClient?: CommentPermissionClient;
   transact?: TransactionRunner;
   clock?: () => Date;
   generateEventId?: () => string;
@@ -137,6 +143,8 @@ export class CommentService {
   private readonly outbox: typeof outboxEventRepository;
   private readonly processedEvents: typeof processedTargetEventRepository;
   private readonly targetClient: TargetValidationClient;
+  private readonly sharingClient: CommentPermissionClient;
+  private readonly hasCustomSharingClient: boolean;
   private readonly transact: TransactionRunner;
   private readonly clock: () => Date;
   private readonly generateEventId: () => string;
@@ -147,6 +155,8 @@ export class CommentService {
     this.outbox = dependencies.outbox ?? outboxEventRepository;
     this.processedEvents = dependencies.processedEvents ?? processedTargetEventRepository;
     this.targetClient = dependencies.targetClient ?? targetServiceClient;
+    this.sharingClient = dependencies.sharingClient ?? commentPermissionClient;
+    this.hasCustomSharingClient = dependencies.sharingClient !== undefined;
     this.transact = dependencies.transact ?? defaultTransact;
     this.clock = dependencies.clock ?? (() => new Date());
     this.generateEventId = dependencies.generateEventId ?? randomUUID;
@@ -163,6 +173,22 @@ export class CommentService {
 
     if (validatedTarget.targetType === 'MEDIA' && validatedTarget.status === 'FAILED') {
       throw Errors.conflict('Cannot comment on a media item whose processing failed.');
+    }
+
+    // D-07: Enforce COMMENT permission for non-owners when Sharing Service is active.
+    if (
+      validatedTarget.ownerId !== input.authorId &&
+      (this.hasCustomSharingClient || config.SHARING_SERVICE_URL !== undefined)
+    ) {
+      const allowed = await this.sharingClient.canComment({
+        targetType: input.targetType,
+        targetId: input.targetId,
+        bearerToken: input.bearerToken,
+        requestId: input.context?.correlationId,
+      });
+      if (!allowed) {
+        throw Errors.forbidden('You do not have permission to comment on this resource.');
+      }
     }
 
     const created = await this.transact(
@@ -216,6 +242,7 @@ export class CommentService {
             authorId: comment.authorId,
             targetType: comment.targetType,
             targetId: comment.targetId,
+            targetOwnerId: validatedTarget.ownerId,
             createdAt: comment.createdAt.toISOString(),
           },
           comment.createdAt,

@@ -80,6 +80,13 @@ const configSchema = z
 
     // Comma-separated list of allowed browser origins.
     CORS_ORIGINS: z.string().default('http://localhost:3000'),
+
+    // Optional scoped internal service token for system-initiated lookups (D-16 v1 baseline).
+    // When unset, internal-only endpoints fail closed with 503.
+    INTERNAL_SERVICE_TOKEN: z
+      .string()
+      .min(32, 'INTERNAL_SERVICE_TOKEN must be at least 32 characters')
+      .optional(),
   })
   .superRefine((data, ctx) => {
     const databaseName = databaseNameFromUrl(data.DATABASE_URL);

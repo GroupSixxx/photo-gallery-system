@@ -14,6 +14,18 @@ function extractBearerToken(req: Request): string {
   return header?.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
 }
 
+function extractShareToken(req: Request): string | undefined {
+  const header = req.headers['x-share-token'];
+  if (typeof header === 'string' && header.trim().length > 0) {
+    return header.trim();
+  }
+  const queryToken = req.query.shareToken;
+  if (typeof queryToken === 'string' && queryToken.trim().length > 0) {
+    return queryToken.trim();
+  }
+  return undefined;
+}
+
 export async function uploadMediaController(
   req: Request,
   res: Response,
@@ -85,20 +97,17 @@ export async function getMediaController(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const auth = req.auth;
-    if (!auth) {
-      throw Errors.unauthenticated();
-    }
-
     const parsedParams = mediaIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       throw Errors.validation(parsedParams.error.issues);
     }
 
+    const bearer = extractBearerToken(req);
     const data = await mediaService.getMediaMetadata({
       mediaId: parsedParams.data.mediaId,
-      callerId: auth.sub,
-      bearerToken: extractBearerToken(req),
+      callerId: req.auth?.sub ?? null,
+      bearerToken: bearer || undefined,
+      shareToken: extractShareToken(req),
       requestId: req.requestId,
     });
 
@@ -114,11 +123,6 @@ export async function getMediaContentController(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const auth = req.auth;
-    if (!auth) {
-      throw Errors.unauthenticated();
-    }
-
     const parsedParams = mediaIdParamsSchema.safeParse(req.params);
     if (!parsedParams.success) {
       throw Errors.validation(parsedParams.error.issues);
@@ -129,10 +133,12 @@ export async function getMediaContentController(
       throw Errors.validation(parsedQuery.error.issues);
     }
 
+    const bearer = extractBearerToken(req);
     const content = await mediaService.getMediaContent({
       mediaId: parsedParams.data.mediaId,
-      callerId: auth.sub,
-      bearerToken: extractBearerToken(req),
+      callerId: req.auth?.sub ?? null,
+      bearerToken: bearer || undefined,
+      shareToken: extractShareToken(req),
       requestId: req.requestId,
       variant: parsedQuery.data.variant,
     });

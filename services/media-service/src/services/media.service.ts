@@ -216,23 +216,30 @@ export class MediaService {
 
   async getAuthorizedMedia(input: {
     mediaId: string;
-    callerId: string;
-    bearerToken: string;
+    callerId: string | null;
+    bearerToken?: string;
+    shareToken?: string;
     requestId?: string;
   }): Promise<MediaItemWithVariants> {
+    if (!input.callerId && !input.shareToken) {
+      throw Errors.unauthenticated();
+    }
+
     const item = await this.repository.findActiveById(input.mediaId);
     if (!item) {
       throw Errors.notFound();
     }
 
-    if (item.ownerId !== input.callerId) {
+    if (!input.callerId || item.ownerId !== input.callerId) {
       const allowed = await this.sharingClient.canViewMedia({
         mediaId: item.id,
+        actorUserId: input.callerId,
         bearerToken: input.bearerToken,
+        shareToken: input.shareToken,
         requestId: input.requestId,
       });
       if (!allowed) {
-        throw Errors.forbidden();
+        throw input.callerId ? Errors.forbidden() : Errors.unauthenticated();
       }
     }
 
@@ -241,8 +248,9 @@ export class MediaService {
 
   async getMediaMetadata(input: {
     mediaId: string;
-    callerId: string;
-    bearerToken: string;
+    callerId: string | null;
+    bearerToken?: string;
+    shareToken?: string;
     requestId?: string;
   }): Promise<MediaItemDto> {
     const item = await this.getAuthorizedMedia(input);
@@ -251,8 +259,9 @@ export class MediaService {
 
   async getMediaContent(input: {
     mediaId: string;
-    callerId: string;
-    bearerToken: string;
+    callerId: string | null;
+    bearerToken?: string;
+    shareToken?: string;
     requestId?: string;
     variant?: MediaVariantName;
   }): Promise<{

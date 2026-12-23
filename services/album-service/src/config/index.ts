@@ -97,6 +97,11 @@ const configSchema = z
     // Internal Media Service lookup used before adding membership.
     MEDIA_SERVICE_URL: z.url().default('http://media-service:4004'),
     MEDIA_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(5_000),
+
+    // Optional Sharing Service permission lookup (D-07 / D-13). When unset,
+    // Album Service stays strictly owner-only (fail closed).
+    SHARING_SERVICE_URL: z.url().optional(),
+    SHARING_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(5_000),
   })
   .superRefine((data, ctx) => {
     const databaseName = databaseNameFromUrl(data.DATABASE_URL);

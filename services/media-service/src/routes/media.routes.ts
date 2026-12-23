@@ -6,15 +6,16 @@ import {
   listMediaController,
   uploadMediaController,
 } from '../controllers/media.controller';
-import { authenticate } from '../middleware/authenticate';
+import { authenticate, optionalAuthenticate } from '../middleware/authenticate';
 import { uploadSingleImage } from '../middleware/upload';
 
 export const mediaRouter = Router();
 
-mediaRouter.use(authenticate);
+// Mutating and own-listing endpoints always require authenticated user identity.
+mediaRouter.post('/', authenticate, uploadSingleImage, uploadMediaController);
+mediaRouter.get('/', authenticate, listMediaController);
+mediaRouter.delete('/:mediaId', authenticate, deleteMediaController);
 
-mediaRouter.post('/', uploadSingleImage, uploadMediaController);
-mediaRouter.get('/', listMediaController);
-mediaRouter.get('/:mediaId', getMediaController);
-mediaRouter.get('/:mediaId/content', getMediaContentController);
-mediaRouter.delete('/:mediaId', deleteMediaController);
+// Single-item read/content routes allow optional public share-token authorization (D-07).
+mediaRouter.get('/:mediaId', optionalAuthenticate, getMediaController);
+mediaRouter.get('/:mediaId/content', optionalAuthenticate, getMediaContentController);
