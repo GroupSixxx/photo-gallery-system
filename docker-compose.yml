@@ -212,9 +212,31 @@ services:
       - gallery_net
     logging: *default-logging
 
+  # Frontend SPA — React + TypeScript + Vite + Tailwind, served by an internal Nginx
+  # container. The public edge (nginx) proxies "/" here and keeps "/api/" on the gateway.
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-gallery/client:0.1.0
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - gallery_net
+    logging: *default-logging
+
   nginx:
     image: nginx:1.27.4-alpine
     restart: unless-stopped
+    depends_on:
+      client:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${NGINX_HOST_PORT:?NGINX_HOST_PORT must be set in .env}:80"
     volumes:

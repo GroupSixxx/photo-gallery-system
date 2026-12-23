@@ -203,8 +203,38 @@ intentionally want to erase all local data.
 - **Init changes not applied:** init scripts only run on a fresh volume — re-run the init script
   manually as shown above.
 - **Unhealthy container:** inspect with `docker compose ps` and `docker compose logs <service>`.
-- **Nginx reports 503:** expected for anything except `/healthz`; application routes do not exist
-  yet.
+- **Nginx reports 503:** check `docker compose ps nginx client api-gateway`; `/` is served by the
+  `client` SPA container and `/api/*` by `api-gateway`. A 503 means one of those upstreams is
+  unhealthy.
+
+### Frontend (React SPA)
+
+The frontend lives in `client/` and is served through the same Nginx edge at
+`http://localhost:8080` (`NGINX_HOST_PORT`). It only calls the API Gateway under `/api/v1/*`;
+`/internal/*` remains blocked at the edge.
+
+```bash
+# Local frontend development (Vite dev server on http://localhost:5173, /api proxied to Nginx)
+cd client
+npm install
+npm run dev
+
+# Verification gates
+npm run typecheck
+npm run lint
+npm test
+npm run build
+
+# Full-stack with Docker (builds the SPA into the internal `client` container)
+docker compose build client
+docker compose up -d client nginx
+```
+
+Enable the API Gateway route flags in your local `.env` (`ENABLE_USER_ROUTE`,
+`ENABLE_ALBUM_ROUTE`, `ENABLE_MEDIA_ROUTE`, `ENABLE_COMMENT_ROUTE`, `ENABLE_SHARING_ROUTE`,
+`ENABLE_NOTIFICATION_ROUTE`, `ENABLE_REPORTING_ROUTE`) and recreate `api-gateway` to exercise
+the matching features. Frontend ownership and branch rules are in
+[`docs/FRONTEND_OWNERSHIP.md`](docs/FRONTEND_OWNERSHIP.md).
 
 Full troubleshooting table: [`docs/DOCKER_INFRASTRUCTURE.md`](docs/DOCKER_INFRASTRUCTURE.md#16-troubleshooting).
 
@@ -233,7 +263,8 @@ photo-gallery-system/
 │   └── minio/                    # Reserved for MinIO-specific config if needed
 ├── docs/                         # Architecture and engineering documentation
 │   ├── DEVELOPMENT_STANDARDS.md
-│   └── DOCKER_INFRASTRUCTURE.md
+│   ├── DOCKER_INFRASTRUCTURE.md
+│   └── FRONTEND_OWNERSHIP.md
 ├── docker-compose.yml            # Local infrastructure stack (project: photo-gallery-infra)
 ├── .env.example                  # Environment template; copy to .env (ignored)
 ├── .gitignore

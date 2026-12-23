@@ -527,43 +527,49 @@ Branch: `feature/api-gateway`
 
 ## 5. Frontend Development — Entire Project
 
-**Owner:** To be agreed later according to workload · **Status:** Not started
-**Current state:** `client/src/` and `client/public/` contain only `.gitkeep` files. No React/Vite/
-TypeScript/Tailwind configuration, components, API client, or tests exist.
+**Owners:** Mahi (Foundation A, Auth B, Profile C, Notifications H) · Meaza (Albums D, Media
+Gallery E, Comments F, Sharing G, Reporting I) — see
+[`docs/FRONTEND_OWNERSHIP.md`](docs/FRONTEND_OWNERSHIP.md) for the full file/branch split.
+**Status:** In progress
+**Current state:** Foundation (A), Auth UI (B), Profile UI (C), and Notifications UI (H) are
+implemented under `client/` (React 19 + TypeScript + Vite 8 + Tailwind CSS 4 + TanStack Query +
+React Hook Form/Zod) and served by the `client` container through Nginx at
+`http://localhost:8080`. Album, Media, Comments, Sharing, and Reporting routes currently render
+placeholders owned by Meaza.
 
 ### A. Frontend Foundation
 
-- [ ] React project setup.
-- [ ] TypeScript configuration.
-- [ ] Vite configuration.
-- [ ] Tailwind CSS configuration.
-- [ ] Folder structure.
-- [ ] Routing.
-- [ ] Shared layouts.
-- [ ] Design system.
-- [ ] Reusable components.
-- [ ] API client.
-- [ ] Environment configuration.
-- [ ] Error handling.
-- [ ] Loading states.
+- [x] React project setup.
+- [x] TypeScript configuration.
+- [x] Vite configuration.
+- [x] Tailwind CSS configuration.
+- [x] Folder structure.
+- [x] Routing.
+- [x] Shared layouts.
+- [x] Design system.
+- [x] Reusable components.
+- [x] API client.
+- [x] Environment configuration.
+- [x] Error handling.
+- [x] Loading states.
 
 ### B. Authentication UI
 
-- [ ] Registration page.
-- [ ] Login page.
-- [ ] Email verification page.
-- [ ] Forgot password page.
-- [ ] Reset password page.
-- [ ] Authentication state management.
-- [ ] Protected routes.
-- [ ] Logout.
+- [x] Registration page.
+- [x] Login page.
+- [x] Email verification page.
+- [x] Forgot password page.
+- [x] Reset password page.
+- [x] Authentication state management.
+- [x] Protected routes.
+- [x] Logout.
 
 ### C. User/Profile UI
 
-- [ ] User profile page.
-- [ ] Profile editing.
-- [ ] Account settings.
-- [ ] Profile image display.
+- [x] User profile page.
+- [x] Profile editing.
+- [x] Account settings.
+- [x] Profile image display. *(Initials avatar; User Service has no avatar field yet.)*
 
 ### D. Album UI
 
@@ -601,10 +607,10 @@ TypeScript/Tailwind configuration, components, API client, or tests exist.
 
 ### H. Notifications UI
 
-- [ ] Notification list.
-- [ ] Notification status.
-- [ ] Mark as read.
-- [ ] Notification updates.
+- [x] Notification list.
+- [x] Notification status.
+- [x] Mark as read.
+- [x] Notification updates.
 
 ### I. Reporting UI
 

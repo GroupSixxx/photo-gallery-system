@@ -1,6 +1,6 @@
 # Frontend Ownership and Work Split — Mahi & Meaza
 
-**Status:** Proposed plan · **Scope:** `client/` and the root integration files needed to serve it
+**Status:** Active · **Scope:** `client/` and the root integration files needed to serve it
 **Related:** [`PROGRESS.md`](../PROGRESS.md) Section 5, [`DEVELOPMENT_STANDARDS.md`](DEVELOPMENT_STANDARDS.md),
 [`MICROSERVICE_CONTRACTS.md`](MICROSERVICE_CONTRACTS.md)
 
