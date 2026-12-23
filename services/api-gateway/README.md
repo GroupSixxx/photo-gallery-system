@@ -37,9 +37,10 @@ Acts as the single public backend entry point for the browser/SPA.
 ## Activating Nginx → Gateway
 
 In [infrastructure/nginx/conf.d/default.conf](../../infrastructure/nginx/conf.d/default.conf), the
-`api_gateway` proxy block (with identity-header stripping, body size limits, timeouts, and
-`/internal/` block) is prepared and commented out until `api-gateway` is added to shared
-`docker-compose.yml` so Nginx continues starting cleanly in the meantime.
+`api_gateway` upstream and proxy blocks are enabled: Nginx proxies `/api/*` to
+`api-gateway:4000` with body size limits, timeouts, identity/internal header stripping, and a
+`/internal/` block. The `api_gateway` upstream is declared at the `http` context (outside `server`)
+so Nginx starts cleanly.
 
 ## Verification
 
