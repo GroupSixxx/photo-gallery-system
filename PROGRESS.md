@@ -530,12 +530,13 @@ Branch: `feature/api-gateway`
 **Owners:** Mahi (Foundation A, Auth B, Profile C, Notifications H) · Meaza (Albums D, Media
 Gallery E, Comments F, Sharing G, Reporting I) — see
 [`docs/FRONTEND_OWNERSHIP.md`](docs/FRONTEND_OWNERSHIP.md) for the full file/branch split.
-**Status:** In progress
+**Status:** In progress (Mahi's foundation + account scope complete; Meaza's gallery scope pending)
 **Current state:** Foundation (A), Auth UI (B), Profile UI (C), and Notifications UI (H) are
 implemented under `client/` (React 19 + TypeScript + Vite 8 + Tailwind CSS 4 + TanStack Query +
 React Hook Form/Zod) and served by the `client` container through Nginx at
-`http://localhost:8080`. Album, Media, Comments, Sharing, and Reporting routes currently render
-placeholders owned by Meaza.
+`http://localhost:8080`. Shared patterns and account tests are complete (`npm run verify`:
+typecheck, lint, 25 tests, build). Album, Media, Comments, Sharing, and Reporting routes
+currently render placeholders owned by Meaza; see [`client/README.md`](client/README.md).
 
 ### A. Frontend Foundation
 
@@ -620,6 +621,11 @@ placeholders owned by Meaza.
 - [ ] Appropriate charts and summaries.
 
 ### J. Frontend Quality
+
+*Mahi's shared quality scope is complete: responsive/a11y primitives, React Hook Form + Zod
+validation pattern, shared error/empty/loading components, MSW test infrastructure, 25 passing
+component/unit tests, and `npm run verify`. Remaining J items close with Meaza's gallery/sharing/
+reporting implementation and E2E suite.*
 
 - [ ] Responsive design.
 - [ ] Accessibility.
