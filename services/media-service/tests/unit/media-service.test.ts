@@ -87,6 +87,52 @@ describe('MediaService unit behavior', () => {
     ).rejects.toThrow(/permission/);
   });
 
+  it('allows anonymous view with valid public shareToken and denies without shareToken', async () => {
+    const ownerId = randomUUID();
+    const mediaId = randomUUID();
+    const repository = {
+      findActiveById: vi.fn().mockResolvedValue({
+        id: mediaId,
+        ownerId,
+        originAlbumId: null,
+        originalFilename: 'shared.png',
+        mimeType: 'image/png',
+        sizeBytes: 33,
+        width: 16,
+        height: 16,
+        checksumSha256: 'a'.repeat(64),
+        originalObjectKey: `originals/${ownerId}/${mediaId}/original.png`,
+        status: 'READY',
+        processingRequestId: randomUUID(),
+        errorCode: null,
+        processedAt: new Date(),
+        deletedAt: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        variants: [],
+      }),
+    } as unknown as MediaRepository;
+
+    const service = new MediaService({
+      repository,
+      sharingClient: { canViewMedia: vi.fn().mockResolvedValue(true) },
+    });
+
+    const allowed = await service.getMediaMetadata({
+      mediaId,
+      callerId: null,
+      shareToken: 'valid-public-token',
+    });
+    expect(allowed.mediaId).toBe(mediaId);
+
+    await expect(
+      service.getMediaMetadata({
+        mediaId,
+        callerId: null,
+      }),
+    ).rejects.toThrow(/Authentication/);
+  });
+
   it('rejects variant objectKey traversal in worker callbacks', async () => {
     const ownerId = randomUUID();
     const mediaId = randomUUID();

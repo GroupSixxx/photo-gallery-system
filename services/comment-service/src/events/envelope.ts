@@ -87,6 +87,9 @@ function validatePayload(eventType: CommentEventType, payload: Record<string, un
 
   switch (eventType) {
     case COMMENT_EVENT_TYPES.CREATED:
+      if (payload.targetOwnerId !== undefined) {
+        requireString(payload, 'targetOwnerId', { uuid: true });
+      }
       requireIsoTimestamp(payload, 'createdAt');
       break;
     case COMMENT_EVENT_TYPES.UPDATED:

@@ -94,6 +94,12 @@ const configSchema = z
     ALBUM_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(5_000),
     MEDIA_SERVICE_URL: z.url().default('http://media-service:4004'),
     MEDIA_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(5_000),
+
+    // Optional scoped internal service token for internal access-check endpoint (D-16 v1 baseline).
+    INTERNAL_SERVICE_TOKEN: z
+      .string()
+      .min(32, 'INTERNAL_SERVICE_TOKEN must be at least 32 characters')
+      .optional(),
   })
   .superRefine((data, ctx) => {
     const databaseName = databaseNameFromUrl(data.DATABASE_URL);

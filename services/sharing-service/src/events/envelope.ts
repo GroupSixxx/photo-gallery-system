@@ -132,6 +132,12 @@ function validatePayload(eventType: SharingEventType, payload: Record<string, un
       requireIsoTimestamp(payload, 'updatedAt');
       break;
     case SHARING_EVENT_TYPES.REVOKED:
+      if (payload.ownerId !== undefined) {
+        requireUuid(payload, 'ownerId');
+      }
+      if (payload.recipientUserId !== undefined) {
+        requireNullableUuid(payload, 'recipientUserId');
+      }
       requireIsoTimestamp(payload, 'revokedAt');
       break;
   }

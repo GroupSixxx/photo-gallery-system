@@ -5,6 +5,7 @@ import { config } from './config';
 import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import { requestContext } from './middleware/request-context';
 import { healthRouter } from './routes/health.routes';
+import { internalRouter } from './routes/internal.routes';
 import { createSharingRouter } from './routes/sharing.routes';
 
 /**
@@ -40,6 +41,7 @@ export function createApp(): Express {
 
   app.use('/health', healthRouter);
   app.use('/api/v1/sharing', createSharingRouter());
+  app.use('/internal/v1', internalRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

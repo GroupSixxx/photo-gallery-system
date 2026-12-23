@@ -20,6 +20,8 @@ export interface CommentCreatedPayload {
   authorId: string;
   targetType: CommentTargetType;
   targetId: string;
+  /** Additive v1 field so Notification Service can notify target owner (D-12). */
+  targetOwnerId?: string;
   createdAt: string;
 }
 

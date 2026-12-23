@@ -363,6 +363,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       PORT: "4002"
@@ -372,11 +374,13 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
       JWT_ISSUER: ${JWT_ISSUER:-photo-gallery-auth}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-photo-gallery-api}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN must be set in .env}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
       USER_SERVICE_REDIS_KEY_PREFIX: ${USER_SERVICE_REDIS_KEY_PREFIX:-user-service}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set in .env}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in .env}@rabbitmq:5672
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
       RATE_LIMIT_READ_MAX: ${RATE_LIMIT_READ_MAX:-120}
@@ -444,6 +448,8 @@ services:
       JWT_ISSUER: ${JWT_ISSUER:-photo-gallery-auth}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-photo-gallery-api}
       INTERNAL_CALLBACK_TOKEN: ${INTERNAL_CALLBACK_TOKEN:?INTERNAL_CALLBACK_TOKEN must be set in .env}
+      ALBUM_SERVICE_URL: http://album-service:4003
+      SHARING_SERVICE_URL: http://sharing-service:4006
       MINIO_ENDPOINT: http://minio:9000
       MINIO_REGION: ${MINIO_REGION:-us-east-1}
       MINIO_BUCKET: ${MINIO_BUCKET:-photo-gallery}
@@ -475,6 +481,434 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # One-shot Prisma migration runner for the Album Service.
+  album-service-migrate:
+    build:
+      context: ./services/album-service
+      dockerfile: Dockerfile
+      target: migrator
+    image: photo-gallery/album-service-migrator:0.1.0
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${ALBUM_DB_USER:?ALBUM_DB_USER must be set in .env}:${ALBUM_DB_PASSWORD:?ALBUM_DB_PASSWORD must be set in .env}@postgres:5432/${ALBUM_DB_NAME:?ALBUM_DB_NAME must be set in .env}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  album-service:
+    build:
+      context: ./services/album-service
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-gallery/album-service:0.1.0
+    restart: unless-stopped
+    depends_on:
+      album-service-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4003"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      DATABASE_URL: postgresql://${ALBUM_DB_USER:?ALBUM_DB_USER must be set in .env}:${ALBUM_DB_PASSWORD:?ALBUM_DB_PASSWORD must be set in .env}@postgres:5432/${ALBUM_DB_NAME:?ALBUM_DB_NAME must be set in .env}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_ISSUER: ${JWT_ISSUER:-photo-gallery-auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-photo-gallery-api}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      ALBUM_SERVICE_REDIS_KEY_PREFIX: ${ALBUM_SERVICE_REDIS_KEY_PREFIX:-album-service}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set in .env}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in .env}@rabbitmq:5672
+      RABBITMQ_EXCHANGE: album.events
+      MEDIA_SERVICE_URL: http://media-service:4004
+      SHARING_SERVICE_URL: http://sharing-service:4006
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
+      RATE_LIMIT_READ_MAX: ${RATE_LIMIT_READ_MAX:-120}
+      RATE_LIMIT_WRITE_MAX: ${RATE_LIMIT_WRITE_MAX:-30}
+    ports:
+      - "127.0.0.1:${ALBUM_SERVICE_HOST_PORT:-4003}:4003"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4003/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # Image Processing Worker — no PostgreSQL database, no public HTTP ports.
+  image-processing-worker:
+    build:
+      context: ./workers/image-processing-worker
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-gallery/image-processing-worker:0.1.0
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      media-service:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set in .env}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in .env}@rabbitmq:5672
+      RABBITMQ_MEDIA_EXCHANGE: ${MEDIA_RABBITMQ_EXCHANGE:-media.events}
+      RABBITMQ_QUEUE: q.image-processing-worker.media-events
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      MINIO_BUCKET: ${MINIO_BUCKET:-photo-gallery}
+      MINIO_ACCESS_KEY: ${MINIO_WORKER_ACCESS_KEY:?MINIO_WORKER_ACCESS_KEY must be set in .env}
+      MINIO_SECRET_KEY: ${MINIO_WORKER_SECRET_KEY:?MINIO_WORKER_SECRET_KEY must be set in .env}
+      MEDIA_SERVICE_URL: http://media-service:4004
+      INTERNAL_CALLBACK_TOKEN: ${INTERNAL_CALLBACK_TOKEN:?INTERNAL_CALLBACK_TOKEN must be set in .env}
+      MAX_IMAGE_BYTES: ${MAX_UPLOAD_BYTES:-20971520}
+      MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-64000000}
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # One-shot Prisma migration runner for the Comment Service.
+  comment-service-migrate:
+    build:
+      context: ./services/comment-service
+      dockerfile: Dockerfile
+      target: migrator
+    image: photo-gallery/comment-service-migrator:0.1.0
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${COMMENT_DB_USER:?COMMENT_DB_USER must be set in .env}:${COMMENT_DB_PASSWORD:?COMMENT_DB_PASSWORD must be set in .env}@postgres:5432/${COMMENT_DB_NAME:?COMMENT_DB_NAME must be set in .env}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  comment-service:
+    build:
+      context: ./services/comment-service
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-gallery/comment-service:0.1.0
+    restart: unless-stopped
+    depends_on:
+      comment-service-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4005"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      DATABASE_URL: postgresql://${COMMENT_DB_USER:?COMMENT_DB_USER must be set in .env}:${COMMENT_DB_PASSWORD:?COMMENT_DB_PASSWORD must be set in .env}@postgres:5432/${COMMENT_DB_NAME:?COMMENT_DB_NAME must be set in .env}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_ISSUER: ${JWT_ISSUER:-photo-gallery-auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-photo-gallery-api}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      COMMENT_SERVICE_REDIS_KEY_PREFIX: ${COMMENT_SERVICE_REDIS_KEY_PREFIX:-comment-service}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set in .env}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in .env}@rabbitmq:5672
+      RABBITMQ_EXCHANGE: comment.events
+      ALBUM_SERVICE_URL: http://album-service:4003
+      MEDIA_SERVICE_URL: http://media-service:4004
+      SHARING_SERVICE_URL: http://sharing-service:4006
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
+      RATE_LIMIT_READ_MAX: ${RATE_LIMIT_READ_MAX:-120}
+      RATE_LIMIT_WRITE_MAX: ${RATE_LIMIT_WRITE_MAX:-30}
+    ports:
+      - "127.0.0.1:${COMMENT_SERVICE_HOST_PORT:-4005}:4005"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4005/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # One-shot Prisma migration runner for the Sharing Service.
+  sharing-service-migrate:
+    build:
+      context: ./services/sharing-service
+      dockerfile: Dockerfile
+      target: migrator
+    image: photo-gallery/sharing-service-migrator:0.1.0
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${SHARING_DB_USER:?SHARING_DB_USER must be set in .env}:${SHARING_DB_PASSWORD:?SHARING_DB_PASSWORD must be set in .env}@postgres:5432/${SHARING_DB_NAME:?SHARING_DB_NAME must be set in .env}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  sharing-service:
+    build:
+      context: ./services/sharing-service
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-gallery/sharing-service:0.1.0
+    restart: unless-stopped
+    depends_on:
+      sharing-service-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4006"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      DATABASE_URL: postgresql://${SHARING_DB_USER:?SHARING_DB_USER must be set in .env}:${SHARING_DB_PASSWORD:?SHARING_DB_PASSWORD must be set in .env}@postgres:5432/${SHARING_DB_NAME:?SHARING_DB_NAME must be set in .env}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_ISSUER: ${JWT_ISSUER:-photo-gallery-auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-photo-gallery-api}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN must be set in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      SHARING_SERVICE_REDIS_KEY_PREFIX: ${SHARING_SERVICE_REDIS_KEY_PREFIX:-sharing-service}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set in .env}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in .env}@rabbitmq:5672
+      RABBITMQ_EXCHANGE: sharing.events
+      ALBUM_SERVICE_URL: http://album-service:4003
+      MEDIA_SERVICE_URL: http://media-service:4004
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
+      RATE_LIMIT_READ_MAX: ${RATE_LIMIT_READ_MAX:-120}
+      RATE_LIMIT_WRITE_MAX: ${RATE_LIMIT_WRITE_MAX:-30}
+    ports:
+      - "127.0.0.1:${SHARING_SERVICE_HOST_PORT:-4006}:4006"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4006/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # One-shot Prisma migration runner for the Notification Service.
+  notification-service-migrate:
+    build:
+      context: ./services/notification-service
+      dockerfile: Dockerfile
+      target: migrator
+    image: photo-gallery/notification-service-migrator:0.1.0
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${NOTIFICATION_DB_USER:?NOTIFICATION_DB_USER must be set in .env}:${NOTIFICATION_DB_PASSWORD:?NOTIFICATION_DB_PASSWORD must be set in .env}@postgres:5432/${NOTIFICATION_DB_NAME:?NOTIFICATION_DB_NAME must be set in .env}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  notification-service:
+    build:
+      context: ./services/notification-service
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-gallery/notification-service:0.1.0
+    restart: unless-stopped
+    depends_on:
+      notification-service-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4007"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      DATABASE_URL: postgresql://${NOTIFICATION_DB_USER:?NOTIFICATION_DB_USER must be set in .env}:${NOTIFICATION_DB_PASSWORD:?NOTIFICATION_DB_PASSWORD must be set in .env}@postgres:5432/${NOTIFICATION_DB_NAME:?NOTIFICATION_DB_NAME must be set in .env}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_ISSUER: ${JWT_ISSUER:-photo-gallery-auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-photo-gallery-api}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN must be set in .env}
+      USER_SERVICE_URL: http://user-service:4002
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_SECURE: "false"
+      EMAIL_FROM: ${EMAIL_FROM:?EMAIL_FROM must be set in .env}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set in .env}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in .env}@rabbitmq:5672
+      RABBITMQ_NOTIFICATION_EXCHANGE: notification.events
+    ports:
+      - "127.0.0.1:${NOTIFICATION_SERVICE_HOST_PORT:-4007}:4007"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4007/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # One-shot Prisma migration runner for the Reporting Service.
+  reporting-service-migrate:
+    build:
+      context: ./services/reporting-service
+      dockerfile: Dockerfile
+      target: migrator
+    image: photo-gallery/reporting-service-migrator:0.1.0
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${REPORTING_DB_USER:?REPORTING_DB_USER must be set in .env}:${REPORTING_DB_PASSWORD:?REPORTING_DB_PASSWORD must be set in .env}@postgres:5432/${REPORTING_DB_NAME:?REPORTING_DB_NAME must be set in .env}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  reporting-service:
+    build:
+      context: ./services/reporting-service
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-gallery/reporting-service:0.1.0
+    restart: unless-stopped
+    depends_on:
+      reporting-service-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4008"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      DATABASE_URL: postgresql://${REPORTING_DB_USER:?REPORTING_DB_USER must be set in .env}:${REPORTING_DB_PASSWORD:?REPORTING_DB_PASSWORD must be set in .env}@postgres:5432/${REPORTING_DB_NAME:?REPORTING_DB_NAME must be set in .env}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_ISSUER: ${JWT_ISSUER:-photo-gallery-auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-photo-gallery-api}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?RABBITMQ_USER must be set in .env}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in .env}@rabbitmq:5672
+    ports:
+      - "127.0.0.1:${REPORTING_SERVICE_HOST_PORT:-4008}:4008"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4008/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      - gallery_net
+    logging: *default-logging
+
+  # Stateless API Gateway sitting behind Nginx (Hybrid D-01).
+  # ENABLE_SHARING_ROUTE stays false until Phase 6E/6F approval & verification.
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-gallery/api-gateway:0.1.0
+    restart: unless-stopped
+    depends_on:
+      auth-service:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRUST_PROXY: "true"
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      ENABLE_AUTH_ROUTE: ${ENABLE_AUTH_ROUTE:-true}
+      AUTH_SERVICE_URL: http://auth-service:4001
+      ENABLE_USER_ROUTE: ${ENABLE_USER_ROUTE:-false}
+      USER_SERVICE_URL: http://user-service:4002
+      ENABLE_ALBUM_ROUTE: ${ENABLE_ALBUM_ROUTE:-false}
+      ALBUM_SERVICE_URL: http://album-service:4003
+      ENABLE_MEDIA_ROUTE: ${ENABLE_MEDIA_ROUTE:-false}
+      MEDIA_SERVICE_URL: http://media-service:4004
+      ENABLE_COMMENT_ROUTE: ${ENABLE_COMMENT_ROUTE:-false}
+      COMMENT_SERVICE_URL: http://comment-service:4005
+      ENABLE_SHARING_ROUTE: ${ENABLE_SHARING_ROUTE:-false}
+      SHARING_SERVICE_URL: http://sharing-service:4006
+      ENABLE_NOTIFICATION_ROUTE: ${ENABLE_NOTIFICATION_ROUTE:-false}
+      NOTIFICATION_SERVICE_URL: http://notification-service:4007
+      ENABLE_REPORTING_ROUTE: ${ENABLE_REPORTING_ROUTE:-false}
+      REPORTING_SERVICE_URL: http://reporting-service:4008
+    ports:
+      - "127.0.0.1:${API_GATEWAY_HOST_PORT:-4000}:4000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4000/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     networks:
       - gallery_net
     logging: *default-logging

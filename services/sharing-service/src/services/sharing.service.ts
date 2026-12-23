@@ -533,6 +533,8 @@ export class SharingService {
               shareId: saved.id,
               resourceType: saved.resourceType,
               resourceId: saved.resourceId,
+              ownerId: saved.ownerId,
+              recipientUserId: saved.recipientUserId,
               revokedAt: now.toISOString(),
             },
           },

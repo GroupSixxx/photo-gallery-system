@@ -101,6 +101,10 @@ const configSchema = z
     ALBUM_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(5_000),
     MEDIA_SERVICE_URL: z.url().default('http://media-service:4004'),
     MEDIA_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(5_000),
+
+    // Optional Sharing Service permission check for non-owner COMMENT grants (D-07).
+    SHARING_SERVICE_URL: z.url().optional(),
+    SHARING_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(5_000),
   })
   .superRefine((data, ctx) => {
     const databaseName = databaseNameFromUrl(data.DATABASE_URL);
