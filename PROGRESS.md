@@ -1208,6 +1208,80 @@ the implemented auth-service/infrastructure, it is recorded separately from the 
 - **Never commit `.env`, `.env.test`, passwords, JWT secrets, tokens, or connection strings with
   real credentials.**
 
+### Environment Variable Ownership Split (`.env.example` — 116 vars: 58 / 58)
+
+All variables are local Docker Compose values (**no external API keys**). Secrets marked `[SECRET]`
+should be strong random URL-safe strings (`letters`, `digits`, `-`, `_`) kept only in each
+developer's git-ignored `.env` (never committed or pushed).
+
+| Metric | Mahlet (Workstream A) | Meaza (Workstream B) |
+| --- | --- | --- |
+| **Total variables** | **58** | **58** |
+| **Secret variables (`[SECRET]`)** | **9** | **10** |
+| **Non-secret config / ports / flags** | **49** | **48** |
+
+#### Mahlet — 58 variables (9 secrets)
+
+- **PostgreSQL Admin & Workstream A DBs (18 vars, 6 secrets):**
+  `POSTGRES_ADMIN_USER`, `POSTGRES_ADMIN_PASSWORD` **[SECRET]**, `POSTGRES_HOST_PORT`,
+  `AUTH_DB_NAME`, `AUTH_DB_USER`, `AUTH_DB_PASSWORD` **[SECRET]**,
+  `USER_DB_NAME`, `USER_DB_USER`, `USER_DB_PASSWORD` **[SECRET]**,
+  `ALBUM_DB_NAME`, `ALBUM_DB_USER`, `ALBUM_DB_PASSWORD` **[SECRET]**,
+  `COMMENT_DB_NAME`, `COMMENT_DB_USER`, `COMMENT_DB_PASSWORD` **[SECRET]**,
+  `SHARING_DB_NAME`, `SHARING_DB_USER`, `SHARING_DB_PASSWORD` **[SECRET]**
+- **Redis (5 vars, 1 secret):**
+  `REDIS_PASSWORD` **[SECRET]**, `REDIS_HOST_PORT`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_KEY_PREFIX`
+- **Auth, JWT & App Settings (12 vars, 2 secrets):**
+  `AUTH_SERVICE_HOST_PORT`, `PORT`, `DATABASE_URL` **[SECRET]** *(must match `AUTH_DB_PASSWORD`)*,
+  `JWT_SECRET` **[SECRET]** *(min 32 chars)*, `JWT_ISSUER`, `JWT_AUDIENCE`,
+  `ACCESS_TOKEN_TTL_SECONDS`, `REFRESH_TOKEN_TTL_SECONDS`,
+  `EMAIL_VERIFICATION_TOKEN_TTL_SECONDS`, `PASSWORD_RESET_TOKEN_TTL_SECONDS`,
+  `BCRYPT_SALT_ROUNDS`, `APP_BASE_URL`
+- **Transactional Outbox (8 vars):**
+  `OUTBOX_MAX_ATTEMPTS`, `OUTBOX_RETRY_BASE_MS`, `OUTBOX_RETRY_MAX_MS`,
+  `OUTBOX_POLL_INTERVAL_MS`, `OUTBOX_BATCH_SIZE`, `OUTBOX_CONFIRM_TIMEOUT_MS`,
+  `OUTBOX_CLAIM_LEASE_MS`, `OUTBOX_RETENTION_DAYS`
+- **Rate Limits (9 vars):**
+  `RATE_LIMIT_ENABLED`, `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_REGISTER_MAX`, `RATE_LIMIT_LOGIN_MAX`,
+  `RATE_LIMIT_REFRESH_MAX`, `RATE_LIMIT_PASSWORD_RESET_MAX`, `RATE_LIMIT_VERIFICATION_MAX`,
+  `RATE_LIMIT_READ_MAX`, `RATE_LIMIT_WRITE_MAX`
+- **Workstream A Service Ports & Redis Namespaces (6 vars):**
+  `USER_SERVICE_HOST_PORT`, `ALBUM_SERVICE_HOST_PORT`, `COMMENT_SERVICE_HOST_PORT`,
+  `SHARING_SERVICE_HOST_PORT`, `USER_SERVICE_REDIS_KEY_PREFIX`, `ALBUM_SERVICE_REDIS_KEY_PREFIX`
+
+#### Meaza — 58 variables (10 secrets)
+
+- **Workstream B DBs (9 vars, 3 secrets):**
+  `MEDIA_DB_NAME`, `MEDIA_DB_USER`, `MEDIA_DB_PASSWORD` **[SECRET]**,
+  `NOTIFICATION_DB_NAME`, `NOTIFICATION_DB_USER`, `NOTIFICATION_DB_PASSWORD` **[SECRET]**,
+  `REPORTING_DB_NAME`, `REPORTING_DB_USER`, `REPORTING_DB_PASSWORD` **[SECRET]**
+- **RabbitMQ (6 vars, 2 secrets):**
+  `RABBITMQ_USER`, `RABBITMQ_PASSWORD` **[SECRET]**, `RABBITMQ_AMQP_HOST_PORT`,
+  `RABBITMQ_MANAGEMENT_HOST_PORT`, `RABBITMQ_URL` **[SECRET]** *(must match `RABBITMQ_PASSWORD`)*,
+  `RABBITMQ_EXCHANGE`
+- **MinIO Root & Scoped Accounts (10 vars, 3 secrets):**
+  `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` **[SECRET]** *(min 8 chars)*,
+  `MINIO_API_HOST_PORT`, `MINIO_CONSOLE_HOST_PORT`, `MINIO_BUCKET`, `MINIO_REGION`,
+  `MINIO_MEDIA_ACCESS_KEY`, `MINIO_MEDIA_SECRET_KEY` **[SECRET]** *(min 8 chars)*,
+  `MINIO_WORKER_ACCESS_KEY`, `MINIO_WORKER_SECRET_KEY` **[SECRET]** *(min 8 chars)*
+- **Mailpit & SMTP (8 vars):**
+  `MAILPIT_SMTP_HOST_PORT`, `MAILPIT_UI_HOST_PORT`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
+  `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM`
+- **Nginx, Gateway, Ports, Cross-Cutting & Internal Auth (12 vars, 2 secrets):**
+  `NGINX_HOST_PORT`, `API_GATEWAY_HOST_PORT`, `MEDIA_SERVICE_HOST_PORT`,
+  `NOTIFICATION_SERVICE_HOST_PORT`, `REPORTING_SERVICE_HOST_PORT`, `CORS_ORIGINS`, `LOG_LEVEL`,
+  `TRUST_PROXY`, `INTERNAL_CALLBACK_TOKEN` **[SECRET]** *(min 32 chars)*,
+  `INTERNAL_SERVICE_TOKEN` **[SECRET]** *(min 32 chars)*,
+  `COMMENT_SERVICE_REDIS_KEY_PREFIX` *(50/50 split balance)*,
+  `SHARING_SERVICE_REDIS_KEY_PREFIX` *(50/50 split balance)*
+- **Media Upload & Worker Limits (5 vars):**
+  `MAX_UPLOAD_BYTES`, `MAX_IMAGE_WIDTH`, `MAX_IMAGE_HEIGHT`, `MAX_IMAGE_PIXELS`,
+  `MEDIA_RABBITMQ_EXCHANGE`
+- **API Gateway Route Flags (8 vars):**
+  `ENABLE_AUTH_ROUTE`, `ENABLE_USER_ROUTE`, `ENABLE_ALBUM_ROUTE`, `ENABLE_MEDIA_ROUTE`,
+  `ENABLE_COMMENT_ROUTE`, `ENABLE_SHARING_ROUTE` *(keep `false` until live verification)*,
+  `ENABLE_NOTIFICATION_ROUTE`, `ENABLE_REPORTING_ROUTE`
+
 ### Progress update rules
 
 1. Update the corresponding checklist in this file whenever implementation is completed.
