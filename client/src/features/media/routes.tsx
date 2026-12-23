@@ -1,24 +1,19 @@
-import { Link } from 'react-router-dom';
-import { Button, EmptyState } from '@/shared/ui';
-import { ROUTES } from '@/shared/lib/routes';
+import { lazy } from 'react';
 import type { FeatureRoutes } from '@/app/routing/types';
+import { ROUTES } from '@/shared/lib/routes';
 
-/** Placeholder owned by Meaza — replace with the Media Gallery UI routes. */
-function MediaPlaceholder(): React.JSX.Element {
-  return (
-    <EmptyState
-      title="Gallery"
-      description="Media upload and gallery browsing are assigned to Meaza (Workstream E)."
-      action={
-        <Link to={ROUTES.albums}>
-          <Button variant="outline">Go to albums</Button>
-        </Link>
-      }
-    />
-  );
-}
+const GalleryPage = lazy(() =>
+  import('./pages/GalleryPage').then((m) => ({ default: m.GalleryPage })),
+);
+
+const MediaDetailPage = lazy(() =>
+  import('./pages/MediaDetailPage').then((m) => ({ default: m.MediaDetailPage })),
+);
 
 export const routes: FeatureRoutes = {
   public: [],
-  protected: [{ path: ROUTES.gallery, element: <MediaPlaceholder /> }],
+  protected: [
+    { path: ROUTES.gallery, element: <GalleryPage /> },
+    { path: '/media/:mediaId', element: <MediaDetailPage /> },
+  ],
 };
