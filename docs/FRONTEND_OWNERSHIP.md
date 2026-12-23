@@ -186,52 +186,52 @@ and shared views (all owned by Meaza).
 
 #### Phase 0 — Frontend Foundation (A1–A13, all)
 
-- [ ] A1 React project setup under `client/` (React + TypeScript + Vite, `npm run dev/build/preview/test/lint/typecheck`).
-- [ ] A2 TypeScript configuration (strict, path alias `@/ -> src/`, `vite-env.d.ts`, build tsconfig).
-- [ ] A3 Vite configuration (React plugin, `@` alias, dev proxy `/api`).
-- [ ] A4 Tailwind CSS configuration (theme tokens, base/component styles, responsive defaults).
-- [ ] A5 Folder structure (`app/`, `shared/`, `features/<domain>/`, tests), placeholder folders/routes.
-- [ ] A6 Routing (router, `FeatureRoutes` contract, lazy features, route-level error boundary, placeholders for every route in §4).
-- [ ] A7 Shared layouts (`AppLayout` with nav for Gallery/Albums/Shared/Notifications/Reports/Settings, `AuthLayout`, `PublicLayout`).
-- [ ] A8 Design system (tokens + accessible primitives listed in §3).
-- [ ] A9 Reusable components (forms, dialogs, feedback, pagination, skeletons, empty/error blocks).
-- [ ] A10 API client (auth header, refresh, error normalization, upload progress helper, blob fetch helper, query client).
-- [ ] A11 Environment configuration (`client/.env.example`, typed env access, Vite proxy; update root `.env.example` only if a new compose-side variable is needed).
-- [ ] A12 Error handling (`ErrorBoundary`, route error page, API error mapping, global 401 handling).
-- [ ] A13 Loading states (`Spinner`, `Skeleton`, Suspense fallback, loading/empty patterns documented).
-- [ ] Foundation extras: install **all** needed dependencies in one commit/PR (routing, query, forms/Zod, icons, class helpers, charts library for reporting, Playwright for Meaza's E2E, Vitest/RTL/MSW); add `client/Dockerfile` and Compose/Nginx static SPA serving on port `8080` with SPA fallback and untouched `/api/*` proxy; update README/PROGRESS.
-- [ ] Remove `client/src/.gitkeep` / `client/public/.gitkeep` only when real files exist; keep `.gitignore` clean (dist/node_modules ignored).
+- [x] A1 React project setup under `client/` (React + TypeScript + Vite, `npm run dev/build/preview/test/lint/typecheck`).
+- [x] A2 TypeScript configuration (strict, path alias `@/ -> src/`, `vite-env.d.ts`, build tsconfig).
+- [x] A3 Vite configuration (React plugin, `@` alias, dev proxy `/api`).
+- [x] A4 Tailwind CSS configuration (theme tokens, base/component styles, responsive defaults).
+- [x] A5 Folder structure (`app/`, `shared/`, `features/<domain>/`, tests), placeholder folders/routes.
+- [x] A6 Routing (router, `FeatureRoutes` contract, lazy features, route-level error boundary, placeholders for every route in §4).
+- [x] A7 Shared layouts (`AppLayout` with nav for Gallery/Albums/Shared/Notifications/Reports/Settings, `AuthLayout`, `PublicLayout`).
+- [x] A8 Design system (tokens + accessible primitives listed in §3).
+- [x] A9 Reusable components (forms, dialogs, feedback, pagination, skeletons, empty/error blocks).
+- [x] A10 API client (auth header, refresh, error normalization, upload progress helper, blob fetch helper, query client).
+- [x] A11 Environment configuration (`client/.env.example`, typed env access, Vite proxy; update root `.env.example` only if a new compose-side variable is needed).
+- [x] A12 Error handling (`ErrorBoundary`, route error page, API error mapping, global 401 handling).
+- [x] A13 Loading states (`Spinner`, `Skeleton`, Suspense fallback, loading/empty patterns documented).
+- [x] Foundation extras: install **all** needed dependencies in one commit/PR (routing, query, forms/Zod, icons, class helpers, charts library for reporting, Playwright for Meaza's E2E, Vitest/RTL/MSW); add `client/Dockerfile` and Compose/Nginx static SPA serving on port `8080` with SPA fallback and untouched `/api/*` proxy; update README/PROGRESS.
+- [x] Remove `client/src/.gitkeep` / `client/public/.gitkeep` only when real files exist; keep `.gitignore` clean (dist/node_modules ignored).
 
 #### Auth UI — B1–B8 (all Mahi)
 
-- [ ] B1 Registration page (`/register`; request `{ email, password }`, validate password ≥8 ≤72 with letter + number; success state + resend verification link).
-- [ ] B2 Login page (`/login`; `{ email, password }`, error states, redirect to `returnTo` or `/gallery`).
-- [ ] B3 Email verification page (`/verify-email`; token from query or form, `POST /auth/verify-email`, resend verification form).
-- [ ] B4 Forgot password page (`/forgot-password`; generic success message, `POST /auth/forgot-password`).
-- [ ] B5 Reset password page (`/reset-password`; token from query + new password, `POST /auth/reset-password`, redirect to login).
-- [ ] B6 Authentication state management (`AuthProvider`, token refresh, `/auth/me` bootstrap, logout-all).
-- [ ] B7 Protected routes (`ProtectedRoute` redirect `/login?returnTo=...`, `PublicOnlyRoute` redirect authenticated users).
-- [ ] B8 Logout (`POST /auth/logout`, clear tokens/query cache, redirect to `/login`).
+- [x] B1 Registration page (`/register`; request `{ email, password }`, validate password ≥8 ≤72 with letter + number; success state + resend verification link).
+- [x] B2 Login page (`/login`; `{ email, password }`, error states, redirect to `returnTo` or `/gallery`).
+- [x] B3 Email verification page (`/verify-email`; token from query or form, `POST /auth/verify-email`, resend verification form).
+- [x] B4 Forgot password page (`/forgot-password`; generic success message, `POST /auth/forgot-password`).
+- [x] B5 Reset password page (`/reset-password`; token from query + new password, `POST /auth/reset-password`, redirect to login).
+- [x] B6 Authentication state management (`AuthProvider`, token refresh, `/auth/me` bootstrap, logout-all).
+- [x] B7 Protected routes (`ProtectedRoute` redirect `/login?returnTo=...`, `PublicOnlyRoute` redirect authenticated users).
+- [x] B8 Logout (`POST /auth/logout`, clear tokens/query cache, redirect to `/login`).
 
 #### User/Profile UI — C1–C4 (all Mahi)
 
-- [ ] C1 User profile page (`/settings/profile`; `GET /users/me`, display name/bio).
-- [ ] C2 Profile editing (`PATCH /users/me` with `displayName`/`bio`, Zod validation: displayName ≤100, bio ≤500).
-- [ ] C3 Account settings (`/settings/account`; email from `GET /auth/me`, locale + `notificationPreferences.emailEnabled` via `/users/me/preferences`, logout-all action).
-- [ ] C4 Profile image display (initials/identicon avatar built from display name/email; **no avatar field exists in User Service yet** — do not invent one).
+- [x] C1 User profile page (`/settings/profile`; `GET /users/me`, display name/bio).
+- [x] C2 Profile editing (`PATCH /users/me` with `displayName`/`bio`, Zod validation: displayName ≤100, bio ≤500).
+- [x] C3 Account settings (`/settings/account`; email from `GET /auth/me`, locale + `notificationPreferences.emailEnabled` via `/users/me/preferences`, logout-all action).
+- [x] C4 Profile image display (initials/identicon avatar built from display name/email; **no avatar field exists in User Service yet** — do not invent one).
 
 #### Notifications UI — H1–H4 (all Mahi)
 
-- [ ] H1 Notification list (`GET /notifications?page&limit&unreadOnly`; pagination).
-- [ ] H2 Notification status (unread/read badges and timestamps; distinguish channel/type).
-- [ ] H3 Mark as read (`PATCH /notifications/:notificationId/read`, optimistic or invalidate list).
-- [ ] H4 Notification updates (refetch on focus/interval/manual refresh; unread count; no WebSocket backend exists).
+- [x] H1 Notification list (`GET /notifications?page&limit&unreadOnly`; pagination).
+- [x] H2 Notification status (unread/read badges and timestamps; distinguish channel/type).
+- [x] H3 Mark as read (`PATCH /notifications/:notificationId/read`, optimistic or invalidate list).
+- [x] H4 Notification updates (refetch on focus/interval/manual refresh; unread count; no WebSocket backend exists).
 
 #### Quality lead — Mahi
 
-- [ ] Shared responsive/a11y primitives, form validation pattern (React Hook Form + Zod), loading/error/empty components.
-- [ ] Test infrastructure (`src/test/**`) and unit/component tests for auth/profile/notifications.
-- [ ] Final typecheck/lint/test/build verification scripts and CI-ready commands.
+- [x] Shared responsive/a11y primitives, form validation pattern (React Hook Form + Zod), loading/error/empty components.
+- [x] Test infrastructure (`src/test/**`) and unit/component tests for auth/profile/notifications.
+- [x] Final typecheck/lint/test/build verification scripts and CI-ready commands.
 - [ ] Own and update `PROGRESS.md`, root README/docs, `.env.example`, Compose/Nginx integration after both feature PRs merge.
 - [ ] Review Meaza's PR for shared-contract adherence and cross-feature integration.
 

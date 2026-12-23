@@ -43,4 +43,16 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // Route modules export route objects, and context modules export a provider
+    // plus its hook; both are intentional non-component exports.
+    files: [
+      'src/features/*/routes.tsx',
+      'src/shared/auth/AuthContext.tsx',
+      'src/shared/ui/Toast.tsx',
+    ],
+    rules: {
+      'react-refresh/only-export-components': 'off',
+    },
+  },
 );

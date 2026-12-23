@@ -344,6 +344,8 @@ Not yet implemented:
 
 ## Documentation
 
+- [`client/README.md`](client/README.md) — frontend structure, scripts, shared API/auth/UI
+  contracts, forms/loading/error patterns, testing, and environment variables.
 - [`services/auth-service/README.md`](services/auth-service/README.md) — Authentication Service
   endpoints, examples, validation, security, schema/migrations, email, Redis, RabbitMQ events,
   Docker, tests, and limitations.
