@@ -1,0 +1,109 @@
+import {
+  AlertTriangle,
+  Bell,
+  FolderOpen,
+  HardDrive,
+  Images,
+  MessageSquare,
+  Share2,
+} from 'lucide-react';
+import { formatBytes } from '@/shared/lib/format';
+import { Card, CardContent } from '@/shared/ui';
+import type { UserSummaryDto } from '../api/reportingApi';
+
+interface StatTile {
+  label: string;
+  value: string;
+  sublabel?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  tone: string;
+}
+
+export function SummaryStatsGrid({
+  summary,
+}: {
+  summary: UserSummaryDto;
+}): React.JSX.Element {
+  const tiles: StatTile[] = [
+    {
+      label: 'Media items',
+      value: summary.mediaCount.toLocaleString(),
+      icon: Images,
+      tone: 'bg-brand-50 text-brand-700',
+    },
+    {
+      label: 'Albums',
+      value: summary.albumCount.toLocaleString(),
+      icon: FolderOpen,
+      tone: 'bg-indigo-50 text-indigo-700',
+    },
+    {
+      label: 'Total storage',
+      value: formatBytes(summary.totalStorageBytes),
+      sublabel: `${formatBytes(summary.originalStorageBytes)} original · ${formatBytes(summary.variantStorageBytes)} variants`,
+      icon: HardDrive,
+      tone: 'bg-emerald-50 text-emerald-700',
+    },
+    {
+      label: 'Active shares',
+      value: summary.activeShareCount.toLocaleString(),
+      icon: Share2,
+      tone: 'bg-sky-50 text-sky-700',
+    },
+    {
+      label: 'Comments',
+      value: summary.commentCount.toLocaleString(),
+      icon: MessageSquare,
+      tone: 'bg-violet-50 text-violet-700',
+    },
+    {
+      label: 'Failed processing',
+      value: summary.failedProcessingCount.toLocaleString(),
+      icon: AlertTriangle,
+      tone:
+        summary.failedProcessingCount > 0
+          ? 'bg-rose-50 text-rose-700'
+          : 'bg-slate-100 text-slate-600',
+    },
+    {
+      label: 'Notifications sent',
+      value: summary.notificationSentCount.toLocaleString(),
+      sublabel:
+        summary.notificationFailCount > 0
+          ? `${summary.notificationFailCount} failed`
+          : undefined,
+      icon: Bell,
+      tone: 'bg-amber-50 text-amber-700',
+    },
+  ];
+
+  return (
+    <section aria-label="Account summary metrics">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {tiles.map((tile) => {
+          const Icon = tile.icon;
+          return (
+            <Card key={tile.label}>
+              <CardContent className="flex items-start gap-3 p-5">
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${tile.tone}`}
+                >
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                    {tile.label}
+                  </p>
+                  <p className="mt-1 text-2xl font-semibold text-slate-900">{tile.value}</p>
+                  {tile.sublabel ? (
+                    <p className="mt-1 text-xs text-slate-500">{tile.sublabel}</p>
+                  ) : null}
+                </div>
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,109 @@
+import { httpClient, type QueryParams } from '@/shared/api';
+import type { DataResponse } from '@/shared/types/api';
+
+export type CommentTargetType = 'ALBUM' | 'MEDIA';
+export type CommentSortBy = 'createdAt' | 'updatedAt';
+export type SortOrder = 'asc' | 'desc';
+
+export interface CommentDto {
+  commentId: string;
+  targetType: CommentTargetType;
+  targetId: string;
+  authorId: string;
+  parentId: string | null;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ListCommentsParams {
+  targetType: CommentTargetType;
+  targetId: string;
+  parentId?: string;
+  topLevelOnly?: boolean;
+  page?: number;
+  pageSize?: number;
+  sortBy?: CommentSortBy;
+  sortOrder?: SortOrder;
+}
+
+export interface CommentListResponse {
+  data: CommentDto[];
+  meta: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface CreateCommentInput {
+  targetType: CommentTargetType;
+  targetId: string;
+  content: string;
+  parentId?: string | null;
+}
+
+export interface PublicAuthorProfile {
+  userId: string;
+  displayName: string | null;
+}
+
+export const commentsApi = {
+  list(params: ListCommentsParams): Promise<CommentListResponse> {
+    const query: QueryParams = {
+      targetType: params.targetType,
+      targetId: params.targetId,
+      parentId: params.parentId,
+      topLevelOnly:
+        params.topLevelOnly === undefined ? undefined : String(params.topLevelOnly),
+      page: params.page,
+      pageSize: params.pageSize,
+      sortBy: params.sortBy,
+      sortOrder: params.sortOrder,
+    };
+    return httpClient.get<CommentListResponse>('/comments', { query });
+  },
+
+  async create(input: CreateCommentInput): Promise<CommentDto> {
+    const payload: Record<string, unknown> = {
+      targetType: input.targetType,
+      targetId: input.targetId,
+      content: input.content,
+    };
+    if (input.parentId !== undefined) {
+      payload.parentId = input.parentId;
+    }
+    const response = await httpClient.post<DataResponse<CommentDto>>('/comments', {
+      body: payload,
+    });
+    return response.data;
+  },
+
+  async update(commentId: string, content: string): Promise<CommentDto> {
+    const response = await httpClient.patch<DataResponse<CommentDto>>(
+      `/comments/${encodeURIComponent(commentId)}`,
+      { body: { content } },
+    );
+    return response.data;
+  },
+
+  remove(commentId: string): Promise<void> {
+    return httpClient.delete<void>(`/comments/${encodeURIComponent(commentId)}`);
+  },
+
+  async getAuthorProfile(userId: string): Promise<PublicAuthorProfile> {
+    const response = await httpClient.get<DataResponse<PublicAuthorProfile>>(
+      `/users/${encodeURIComponent(userId)}`,
+    );
+    return response.data;
+  },
+};
+
+export const commentQueryKeys = {
+  all: ['comments'] as const,
+  target: (targetType: CommentTargetType, targetId: string) =>
+    ['comments', targetType, targetId] as const,
+  list: (params: ListCommentsParams) => ['comments', 'list', params] as const,
+  author: (userId: string) => ['comments', 'author', userId] as const,
+};

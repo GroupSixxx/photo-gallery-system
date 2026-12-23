@@ -1,24 +1,16 @@
-import { Link } from 'react-router-dom';
-import { Button, EmptyState } from '@/shared/ui';
-import { ROUTES } from '@/shared/lib/routes';
+import { lazy } from 'react';
 import type { FeatureRoutes } from '@/app/routing/types';
+import { ROUTES } from '@/shared/lib/routes';
 
-/** Placeholder owned by Meaza — replace with Sharing UI routes. */
-function SharedPlaceholder(): React.JSX.Element {
-  return (
-    <EmptyState
-      title="Shared with me"
-      description="Sharing management is assigned to Meaza (Workstream G)."
-      action={
-        <Link to={ROUTES.gallery}>
-          <Button variant="outline">Back to gallery</Button>
-        </Link>
-      }
-    />
-  );
-}
+const SharedPage = lazy(() =>
+  import('./pages/SharedPage').then((m) => ({ default: m.SharedPage })),
+);
+
+const PublicSharePage = lazy(() =>
+  import('./pages/PublicSharePage').then((m) => ({ default: m.PublicSharePage })),
+);
 
 export const routes: FeatureRoutes = {
-  public: [],
-  protected: [{ path: ROUTES.shared, element: <SharedPlaceholder /> }],
+  public: [{ path: '/share/:token', element: <PublicSharePage /> }],
+  protected: [{ path: ROUTES.shared, element: <SharedPage /> }],
 };

@@ -1,0 +1,162 @@
+import { httpClient, type QueryParams, type UploadProgress } from '@/shared/api';
+import type { DataResponse } from '@/shared/types/api';
+
+export type MediaStatus = 'PENDING' | 'PROCESSING' | 'READY' | 'FAILED';
+export type MediaVariantName = 'thumbnail' | 'display';
+
+export interface MediaVariantDto {
+  variant: MediaVariantName | string;
+  mimeType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+}
+
+export interface MediaItemDto {
+  mediaId: string;
+  ownerId: string;
+  originAlbumId: string | null;
+  originalFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  width: number;
+  height: number;
+  status: MediaStatus;
+  errorCode: string | null;
+  variants: MediaVariantDto[];
+  processedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ListMediaParams {
+  page?: number;
+  limit?: number;
+  status?: MediaStatus;
+}
+
+export interface MediaListResponse {
+  data: MediaItemDto[];
+  meta: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface UploadMediaOptions {
+  file: File;
+  originAlbumId?: string;
+  onProgress?: (progress: UploadProgress) => void;
+  signal?: AbortSignal;
+}
+
+export interface FetchMediaBlobOptions {
+  variant?: MediaVariantName;
+  shareToken?: string;
+  signal?: AbortSignal;
+}
+
+export interface GetMediaOptions {
+  shareToken?: string;
+  signal?: AbortSignal;
+}
+
+export const ALLOWED_IMAGE_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+
+export const MAX_IMAGE_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
+
+export const mediaApi = {
+  listMedia(params: ListMediaParams = {}): Promise<MediaListResponse> {
+    const query: QueryParams = {
+      page: params.page,
+      limit: params.limit,
+      status: params.status,
+    };
+    return httpClient.get<MediaListResponse>('/media-items', { query });
+  },
+
+  async getMedia(mediaId: string, options: GetMediaOptions = {}): Promise<MediaItemDto> {
+    const headers: HeadersInit | undefined = options.shareToken
+      ? { 'X-Share-Token': options.shareToken }
+      : undefined;
+    const response = await httpClient.get<DataResponse<MediaItemDto>>(
+      `/media-items/${encodeURIComponent(mediaId)}`,
+      {
+        headers,
+        auth: options.shareToken ? false : true,
+        signal: options.signal,
+      },
+    );
+    return response.data;
+  },
+
+  async uploadMediaWithProgress(options: UploadMediaOptions): Promise<MediaItemDto> {
+    const formData = new FormData();
+    formData.append('file', options.file);
+    if (options.originAlbumId) {
+      formData.append('originAlbumId', options.originAlbumId);
+    }
+
+    const response = await httpClient.uploadWithProgress<DataResponse<MediaItemDto>>(
+      '/media-items',
+      formData,
+      {
+        onProgress: options.onProgress,
+        signal: options.signal,
+      },
+    );
+    return response.data;
+  },
+
+  deleteMedia(mediaId: string): Promise<void> {
+    return httpClient.delete<void>(`/media-items/${encodeURIComponent(mediaId)}`);
+  },
+
+  fetchMediaBlob(mediaId: string, options: FetchMediaBlobOptions = {}): Promise<Blob> {
+    const query: QueryParams | undefined = options.variant
+      ? { variant: options.variant }
+      : undefined;
+    const headers: HeadersInit | undefined = options.shareToken
+      ? { 'X-Share-Token': options.shareToken }
+      : undefined;
+
+    return httpClient.fetchBlob(`/media-items/${encodeURIComponent(mediaId)}/content`, {
+      query,
+      headers,
+      auth: options.shareToken ? false : true,
+      signal: options.signal,
+    });
+  },
+};
+
+export const mediaQueryKeys = {
+  all: ['media'] as const,
+  lists: () => ['media', 'list'] as const,
+  list: (params: { page: number; limit: number; status?: MediaStatus }) =>
+    ['media', 'list', params] as const,
+  detail: (mediaId: string, shareToken?: string) =>
+    ['media', 'detail', mediaId, shareToken ?? null] as const,
+};
+
+export function validateUploadFile(file: File): string | null {
+  if (
+    !ALLOWED_IMAGE_MIME_TYPES.includes(
+      file.type as (typeof ALLOWED_IMAGE_MIME_TYPES)[number],
+    )
+  ) {
+    return 'Only JPEG, PNG, and WebP images are supported.';
+  }
+  if (file.size === 0) {
+    return 'The selected file is empty.';
+  }
+  if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+    return 'Image exceeds the 20 MB maximum upload size.';
+  }
+  return null;
+}
