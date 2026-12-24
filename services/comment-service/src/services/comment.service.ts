@@ -41,6 +41,7 @@ export interface PaginatedResult<T> {
 export interface CreateCommentServiceInput {
   authorId: string;
   bearerToken: string;
+  shareToken?: string;
   targetType: CommentTargetType;
   targetId: string;
   parentId: string | null;
@@ -50,6 +51,7 @@ export interface CreateCommentServiceInput {
 
 export interface ListCommentsServiceInput {
   bearerToken: string;
+  shareToken?: string;
   targetType: CommentTargetType;
   targetId: string;
   parentId?: string;
@@ -168,6 +170,7 @@ export class CommentService {
       targetType: input.targetType,
       targetId: input.targetId,
       bearerToken: input.bearerToken,
+      shareToken: input.shareToken,
       requestId: input.context?.correlationId,
     });
 
@@ -184,6 +187,7 @@ export class CommentService {
         targetType: input.targetType,
         targetId: input.targetId,
         bearerToken: input.bearerToken,
+        shareToken: input.shareToken,
         requestId: input.context?.correlationId,
       });
       if (!allowed) {
@@ -268,6 +272,7 @@ export class CommentService {
       targetType: input.targetType,
       targetId: input.targetId,
       bearerToken: input.bearerToken,
+      shareToken: input.shareToken,
       requestId: input.requestId,
     });
 

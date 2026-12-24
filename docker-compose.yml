@@ -470,6 +470,7 @@ services:
       JWT_ISSUER: ${JWT_ISSUER:-photo-gallery-auth}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-photo-gallery-api}
       INTERNAL_CALLBACK_TOKEN: ${INTERNAL_CALLBACK_TOKEN:?INTERNAL_CALLBACK_TOKEN must be set in .env}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN must be set in .env}
       ALBUM_SERVICE_URL: http://album-service:4003
       SHARING_SERVICE_URL: http://sharing-service:4006
       MINIO_ENDPOINT: http://minio:9000
@@ -558,6 +559,7 @@ services:
       RABBITMQ_EXCHANGE: album.events
       MEDIA_SERVICE_URL: http://media-service:4004
       SHARING_SERVICE_URL: http://sharing-service:4006
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN must be set in .env}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
       RATE_LIMIT_READ_MAX: ${RATE_LIMIT_READ_MAX:-120}
@@ -666,6 +668,7 @@ services:
       ALBUM_SERVICE_URL: http://album-service:4003
       MEDIA_SERVICE_URL: http://media-service:4004
       SHARING_SERVICE_URL: http://sharing-service:4006
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN must be set in .env}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
       RATE_LIMIT_READ_MAX: ${RATE_LIMIT_READ_MAX:-120}

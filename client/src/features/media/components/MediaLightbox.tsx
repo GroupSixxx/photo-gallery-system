@@ -16,6 +16,7 @@ export interface MediaLightboxProps {
   items: LightboxItem[];
   currentIndex: number | null;
   shareToken?: string;
+  shareAlbumId?: string;
   onClose: () => void;
   onNavigate?: (nextIndex: number) => void;
 }
@@ -24,6 +25,7 @@ export function MediaLightbox({
   items,
   currentIndex,
   shareToken,
+  shareAlbumId,
   onClose,
   onNavigate,
 }: MediaLightboxProps): React.JSX.Element | null {
@@ -139,6 +141,7 @@ export function MediaLightbox({
             variant="display"
             status={activeItem.status}
             shareToken={shareToken}
+            shareAlbumId={shareAlbumId}
             className="h-full max-h-[80vh] w-full bg-transparent"
             imgClassName="max-h-[80vh] w-auto max-w-full object-contain mx-auto"
           />

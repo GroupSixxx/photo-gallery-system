@@ -22,6 +22,27 @@ function requireAuth(req: Request): AccessTokenClaims {
   return req.auth;
 }
 
+function extractOptionalBearerToken(req: Request): string | undefined {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) {
+    return undefined;
+  }
+  const token = header.slice('Bearer '.length).trim();
+  return token.length > 0 ? token : undefined;
+}
+
+function extractShareToken(req: Request): string | undefined {
+  const header = req.headers['x-share-token'];
+  if (typeof header === 'string' && header.trim().length > 0) {
+    return header.trim();
+  }
+  const queryToken = req.query.shareToken;
+  if (typeof queryToken === 'string' && queryToken.trim().length > 0) {
+    return queryToken.trim();
+  }
+  return undefined;
+}
+
 export const albumController = {
   async listAlbums(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
@@ -49,9 +70,12 @@ export const albumController = {
 
   async getAlbum(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const auth = requireAuth(req);
       const { albumId } = req.params as AlbumIdParams;
-      const album = await albumService.getAlbum(albumId, auth.sub);
+      const album = await albumService.getAlbum(albumId, req.auth?.sub ?? null, {
+        bearerToken: extractOptionalBearerToken(req),
+        shareToken: extractShareToken(req),
+        requestId: req.requestId,
+      });
       res.status(200).json({ data: album });
     } catch (error) {
       next(error);
@@ -63,9 +87,17 @@ export const albumController = {
       const auth = requireAuth(req);
       const { albumId } = req.params as AlbumIdParams;
       const body = req.body as UpdateAlbumBody;
-      const album = await albumService.updateAlbum(albumId, auth.sub, body, {
-        correlationId: req.requestId,
-      });
+      const album = await albumService.updateAlbum(
+        albumId,
+        auth.sub,
+        body,
+        { correlationId: req.requestId },
+        {
+          bearerToken: extractOptionalBearerToken(req),
+          shareToken: extractShareToken(req),
+          requestId: req.requestId,
+        },
+      );
       res.status(200).json({ data: album });
     } catch (error) {
       next(error);
@@ -87,10 +119,18 @@ export const albumController = {
 
   async listAlbumMedia(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const auth = requireAuth(req);
       const { albumId } = req.params as AlbumIdParams;
       const query = req.validatedQuery as ListAlbumMediaQuery;
-      const result = await albumService.listAlbumMedia(albumId, auth.sub, query);
+      const result = await albumService.listAlbumMedia(
+        albumId,
+        req.auth?.sub ?? null,
+        query,
+        {
+          bearerToken: extractOptionalBearerToken(req),
+          shareToken: extractShareToken(req),
+          requestId: req.requestId,
+        },
+      );
       res.status(200).json(result);
     } catch (error) {
       next(error);
@@ -125,6 +165,11 @@ export const albumController = {
         callerId: auth.sub,
         mediaId,
         context: { correlationId: req.requestId },
+        access: {
+          bearerToken: extractOptionalBearerToken(req),
+          shareToken: extractShareToken(req),
+          requestId: req.requestId,
+        },
       });
       res.status(204).send();
     } catch (error) {
@@ -142,6 +187,11 @@ export const albumController = {
         callerId: auth.sub,
         orderedMediaIds: body.orderedMediaIds,
         context: { correlationId: req.requestId },
+        access: {
+          bearerToken: extractOptionalBearerToken(req),
+          shareToken: extractShareToken(req),
+          requestId: req.requestId,
+        },
       });
       res.status(200).json({ data: result });
     } catch (error) {

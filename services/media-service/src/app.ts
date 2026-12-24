@@ -29,7 +29,13 @@ export function createApp(): express.Express {
         callback(null, false);
       },
       methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Authorization', 'Content-Type', 'X-Request-Id'],
+      allowedHeaders: [
+        'Authorization',
+        'Content-Type',
+        'X-Request-Id',
+        'X-Share-Token',
+        'X-Share-Album-Id',
+      ],
     }),
   );
   app.use(express.json({ limit: '16kb' }));

@@ -219,6 +219,7 @@ export class MediaService {
     callerId: string | null;
     bearerToken?: string;
     shareToken?: string;
+    shareAlbumId?: string;
     requestId?: string;
   }): Promise<MediaItemWithVariants> {
     if (!input.callerId && !input.shareToken) {
@@ -231,13 +232,32 @@ export class MediaService {
     }
 
     if (!input.callerId || item.ownerId !== input.callerId) {
-      const allowed = await this.sharingClient.canViewMedia({
+      let allowed = await this.sharingClient.canViewMedia({
         mediaId: item.id,
         actorUserId: input.callerId,
         bearerToken: input.bearerToken,
         shareToken: input.shareToken,
         requestId: input.requestId,
       });
+
+      if (!allowed && input.shareAlbumId) {
+        const [canViewAlbum, inAlbum] = await Promise.all([
+          this.sharingClient.canViewAlbum({
+            albumId: input.shareAlbumId,
+            actorUserId: input.callerId,
+            bearerToken: input.bearerToken,
+            shareToken: input.shareToken,
+            requestId: input.requestId,
+          }),
+          this.albumClient.isMediaInAlbum({
+            albumId: input.shareAlbumId,
+            mediaId: item.id,
+            requestId: input.requestId,
+          }),
+        ]);
+        allowed = canViewAlbum && inAlbum;
+      }
+
       if (!allowed) {
         throw input.callerId ? Errors.forbidden() : Errors.unauthenticated();
       }
@@ -251,6 +271,7 @@ export class MediaService {
     callerId: string | null;
     bearerToken?: string;
     shareToken?: string;
+    shareAlbumId?: string;
     requestId?: string;
   }): Promise<MediaItemDto> {
     const item = await this.getAuthorizedMedia(input);
@@ -262,6 +283,7 @@ export class MediaService {
     callerId: string | null;
     bearerToken?: string;
     shareToken?: string;
+    shareAlbumId?: string;
     requestId?: string;
     variant?: MediaVariantName;
   }): Promise<{

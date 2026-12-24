@@ -10,6 +10,7 @@ export interface AuthMediaImageProps {
   variant?: MediaVariantName;
   status?: MediaStatus;
   shareToken?: string;
+  shareAlbumId?: string;
   className?: string;
   imgClassName?: string;
 }
@@ -20,6 +21,7 @@ export function AuthMediaImage({
   variant,
   status,
   shareToken,
+  shareAlbumId,
   className,
   imgClassName,
 }: AuthMediaImageProps): React.JSX.Element {
@@ -31,6 +33,7 @@ export function AuthMediaImage({
     mediaId,
     variant: status === 'READY' ? variant : variant,
     shareToken,
+    shareAlbumId,
     enabled: shouldFetch,
   });
 

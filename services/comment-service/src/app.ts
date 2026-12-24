@@ -29,7 +29,7 @@ export function createApp(): Express {
     cors({
       origin: config.corsOrigins.includes('*') ? true : config.corsOrigins,
       methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Share-Token'],
       credentials: false,
       maxAge: 600,
     }),

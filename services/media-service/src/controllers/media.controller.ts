@@ -26,6 +26,20 @@ function extractShareToken(req: Request): string | undefined {
   return undefined;
 }
 
+function extractShareAlbumId(req: Request): string | undefined {
+  const header = req.headers['x-share-album-id'];
+  const candidate =
+    typeof header === 'string' && header.trim().length > 0
+      ? header.trim()
+      : typeof req.query.albumId === 'string' && req.query.albumId.trim().length > 0
+        ? req.query.albumId.trim()
+        : undefined;
+  if (!candidate) return undefined;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate)
+    ? candidate.toLowerCase()
+    : undefined;
+}
+
 export async function uploadMediaController(
   req: Request,
   res: Response,
@@ -108,6 +122,7 @@ export async function getMediaController(
       callerId: req.auth?.sub ?? null,
       bearerToken: bearer || undefined,
       shareToken: extractShareToken(req),
+      shareAlbumId: extractShareAlbumId(req),
       requestId: req.requestId,
     });
 
@@ -139,6 +154,7 @@ export async function getMediaContentController(
       callerId: req.auth?.sub ?? null,
       bearerToken: bearer || undefined,
       shareToken: extractShareToken(req),
+      shareAlbumId: extractShareAlbumId(req),
       requestId: req.requestId,
       variant: parsedQuery.data.variant,
     });

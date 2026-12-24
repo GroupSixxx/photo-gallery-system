@@ -87,7 +87,7 @@ describe('PublicSharePage', () => {
     expect(await screen.findByText('This share link has expired')).toBeInTheDocument();
   });
 
-  it('shows honest album preview notice for valid public album shares', async () => {
+  it('loads album details and media grid for valid public album shares', async () => {
     server.use(
       http.post('*/api/v1/sharing/public/resolve', () =>
         HttpResponse.json({
@@ -102,6 +102,24 @@ describe('PublicSharePage', () => {
           },
         }),
       ),
+      http.get('*/api/v1/albums/:albumId', () =>
+        HttpResponse.json({
+          data: {
+            albumId: '66666666-6666-4666-8666-666666666666',
+            ownerId: 'user-1',
+            title: 'Weekend Trip',
+            description: 'Photos from the lake',
+            createdAt: '2026-12-21T00:00:00.000Z',
+            updatedAt: '2026-12-21T00:00:00.000Z',
+          },
+        }),
+      ),
+      http.get('*/api/v1/albums/:albumId/media', () =>
+        HttpResponse.json({
+          data: [],
+          meta: { page: 1, pageSize: 24, total: 0, totalPages: 0 },
+        }),
+      ),
     );
 
     renderWithProviders(
@@ -111,9 +129,8 @@ describe('PublicSharePage', () => {
       { route: '/share/valid-album-token-1234567890' },
     );
 
-    expect(await screen.findByText('Valid album share link')).toBeInTheDocument();
-    expect(
-      await screen.findByText(/anonymous public listing of album contents/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Weekend Trip')).toBeInTheDocument();
+    expect(await screen.findByText('Photos from the lake')).toBeInTheDocument();
+    expect(await screen.findByText('This shared album is empty')).toBeInTheDocument();
   });
 });

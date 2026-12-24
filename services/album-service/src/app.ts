@@ -6,6 +6,7 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import { requestContext } from './middleware/request-context';
 import { createAlbumRouter } from './routes/album.routes';
 import { healthRouter } from './routes/health.routes';
+import { createInternalAlbumRouter } from './routes/internal.routes';
 
 /**
  * Build the Express application.
@@ -31,7 +32,7 @@ export function createApp(): Express {
     cors({
       origin: config.corsOrigins.includes('*') ? true : config.corsOrigins,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Share-Token'],
       credentials: false,
       maxAge: 600,
     }),
@@ -41,6 +42,7 @@ export function createApp(): Express {
   app.use(express.json({ limit: '16kb' }));
 
   app.use('/health', healthRouter);
+  app.use('/internal/v1/albums', createInternalAlbumRouter());
   app.use('/api/v1/albums', createAlbumRouter());
 
   app.use(notFoundHandler);

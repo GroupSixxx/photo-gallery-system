@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { config } from '../config';
 import { albumController } from '../controllers/album.controller';
-import { authenticate } from '../middleware/authenticate';
+import { authenticate, optionalAuthenticate } from '../middleware/authenticate';
 import { createRateLimiter } from '../middleware/rate-limit';
 import {
   validateBody,
@@ -67,7 +67,7 @@ export function createAlbumRouter(): Router {
   albumRouter.get(
     '/:albumId/media',
     albumReadLimiter,
-    authenticate,
+    optionalAuthenticate,
     validateParams(albumIdParamsSchema),
     validateQuery(listAlbumMediaQuerySchema),
     albumController.listAlbumMedia,
@@ -93,7 +93,7 @@ export function createAlbumRouter(): Router {
   albumRouter.get(
     '/:albumId',
     albumReadLimiter,
-    authenticate,
+    optionalAuthenticate,
     validateParams(albumIdParamsSchema),
     albumController.getAlbum,
   );

@@ -16,6 +16,7 @@ export interface ValidateTargetInput {
   targetType: CommentTargetType;
   targetId: string;
   bearerToken: string;
+  shareToken?: string;
   requestId?: string;
 }
 
@@ -161,6 +162,7 @@ export class TargetServiceClient implements TargetValidationClient {
           headers: {
             Authorization: `Bearer ${input.bearerToken}`,
             Accept: 'application/json',
+            ...(input.shareToken ? { 'X-Share-Token': input.shareToken } : {}),
             ...(input.requestId ? { 'X-Request-Id': input.requestId } : {}),
           },
           signal: controller.signal,
