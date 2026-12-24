@@ -22,10 +22,10 @@ test.describe('Gallery end-to-end flows', () => {
     await page.getByRole('button', { name: /sign in/i }).click();
 
     await expect(page).toHaveURL(/\/gallery/);
-    await expect(page.getByRole('heading', { name: 'Gallery' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Gallery', exact: true })).toBeVisible();
 
     await page.goto('/albums');
-    await expect(page.getByRole('heading', { name: 'Albums' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Albums', exact: true })).toBeVisible();
 
     const albumTitle = `E2E Album ${Date.now()}`;
     await page.getByRole('button', { name: /new album/i }).click();
@@ -46,9 +46,10 @@ test.describe('Gallery end-to-end flows', () => {
     expect(shareUrl).toContain('/share/');
 
     await page.goto(shareUrl);
-    await expect(page.getByText(/valid album share link/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: albumTitle, exact: true })).toBeVisible();
+    await expect(page.getByText(/this shared album is empty/i)).toBeVisible();
 
     await page.goto('/reports');
-    await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Reports', exact: true })).toBeVisible();
   });
 });

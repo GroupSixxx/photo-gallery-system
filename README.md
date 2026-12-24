@@ -52,7 +52,7 @@ Browser (React SPA)
 | Auth | JWT, bcrypt |
 | Runtime | Docker, Docker Compose |
 
-## Planned microservices
+## Microservices
 
 | Service | Responsibility | Data ownership |
 | --- | --- | --- |
@@ -66,13 +66,13 @@ Browser (React SPA)
 | `notification-service` | Consumes events and delivers email (via Mailpit locally) and in-app notifications. | Notifications and delivery state |
 | `reporting-service` | Read-only aggregates and activity reports built from events (storage usage, uploads, engagement). | Reporting projections |
 
-### Planned workers
+### Background worker
 
 | Worker | Responsibility |
 | --- | --- |
 | `image-processing-worker` | BullMQ consumer that generates thumbnails and display variants with Sharp, stores derivatives in MinIO, updates media state through the owning service, and emits completion events. |
 
-## Planned infrastructure components
+## Infrastructure components
 
 | Component | Purpose |
 | --- | --- |
@@ -87,20 +87,21 @@ Browser (React SPA)
 ## Local stack (Docker Compose)
 
 The stack is defined in `docker-compose.yml` (Compose project `photo-gallery-infra`) and runs
-entirely on the local machine. It contains the supporting infrastructure plus the implemented
-**Authentication Service** (`services/auth-service`). No other application microservice, worker,
-frontend, or Nginx API routing is implemented yet. See
-[`docs/DOCKER_INFRASTRUCTURE.md`](docs/DOCKER_INFRASTRUCTURE.md) for the infrastructure reference,
-initialization details, and troubleshooting, and
-[`services/auth-service/README.md`](services/auth-service/README.md) for the authentication API.
+entirely on the local machine. It contains the supporting infrastructure plus all implemented
+services: **Authentication**, **User/Profile**, **Album**, **Media**, **Comment**, **Sharing**,
+**Notification**, **Reporting**, the **API Gateway** and **Nginx** edge, the Sharp
+**image-processing-worker**, and the React **client** SPA. See each service's README under
+[`services/`](services/) and [`client/README.md`](client/README.md) for APIs, configuration, and
+tests, and [`docs/DOCKER_INFRASTRUCTURE.md`](docs/DOCKER_INFRASTRUCTURE.md) for infrastructure
+reference, initialization details, and troubleshooting.
 
 ### Quick start
 
 ```bash
 cp .env.example .env          # then replace every placeholder (including JWT_SECRET) with local values
-docker compose up -d          # start infra + auth-service-migrate (exits after migrations) + auth-service
+docker compose up -d          # start infra + all service migrators/services + gateway + client + nginx
 docker compose ps             # check health (long-running services should be "healthy")
-docker compose logs -f        # follow logs; or: docker compose logs -f auth-service
+docker compose logs -f        # follow logs; or: docker compose logs -f api-gateway
 ```
 
 No real `.env` is stored in Git: `.env` is ignored and `.env.example` is the shared template kept
@@ -113,7 +114,7 @@ use (5432, 6379, 80); change any `*_HOST_PORT` in `.env` if needed.
 
 | Component | Host access (127.0.0.1) | Credentials from `.env` |
 | --- | --- | --- |
-| Nginx gateway health | <http://localhost:8080/healthz> | none |
+| Nginx edge | <http://localhost:8080/healthz> (health), <http://localhost:8080/> (SPA), `/api/v1/*` (API) | none |
 | PostgreSQL | `127.0.0.1:5436` | `POSTGRES_ADMIN_USER` / `POSTGRES_ADMIN_PASSWORD` (admin); per-service `*_DB_USER` / `*_DB_PASSWORD` |
 | Redis | `127.0.0.1:6380` | `REDIS_PASSWORD` |
 | RabbitMQ AMQP | `127.0.0.1:5672` | `RABBITMQ_USER` / `RABBITMQ_PASSWORD` |
@@ -140,18 +141,19 @@ the internal ports: `postgres:5432`, `redis:6379`, `rabbitmq:5672`, `minio:9000`
 - **MinIO** — S3-compatible object storage (replaces Cloudinary), with a one-shot `minio-init`
   container that creates the private `photo-gallery` bucket.
 - **Mailpit** — local SMTP capture + web UI for auth/notification emails.
-- **Nginx** — infrastructure gateway with only a `GET /healthz` endpoint. Application routes and
-  upstreams are documented placeholders and are not active yet; other paths return a `503` JSON
-  explaining that services are not configured.
-- **Authentication Service** — Express 5 + strict TypeScript + Prisma 6 service owning only
-  `auth_db`. Provides registration, email verification, login, JWT access tokens, rotating opaque
-  refresh tokens with reuse detection, logout / logout-all, forgot/reset password, `/me`, and
-  liveness/readiness health checks. Uses Redis for per-IP rate limiting, Mailpit for verification
-  and reset emails, and a transactional outbox (`auth_outbox_events`) with a background
-  confirm-channel dispatcher for reliable at-least-once RabbitMQ delivery of domain events
-  (`auth.user.registered`, `auth.user.email_verified`, `auth.user.password_reset`), including
-  retries, failure quarantine, and bounded cleanup of old published rows. A one-shot
-  `auth-service-migrate` container applies Prisma migrations before the service starts. See
+- **Nginx** — public edge on `:8080`. Serves the React SPA from the `client` container with
+  history fallback, proxies `/api/*` to `api-gateway:4000`, keeps `/healthz`, and returns `404` for
+  `/internal/*`.
+- **API Gateway** — stateless Node gateway (`services/api-gateway`) that forwards `/api/v1/*`
+  routes to the owning services based on route flags, propagates trusted `X-Request-Id`, strips
+  spoofed identity headers, and enforces body limits/timeouts/CORS.
+- **Client SPA** — `client/` (React 19 + TypeScript + Vite 8 + Tailwind CSS 4) served by Nginx at
+  `http://localhost:8080`; covers auth, profile/account, notifications, gallery/media upload,
+  albums, comments, sharing, and reports. See [`client/README.md`](client/README.md).
+- **Backend services and worker** — Authentication, User/Profile, Album, Media, Comment, Sharing,
+  Notification, Reporting, and the Sharp image-processing worker (BullMQ + MinIO) all run in
+  Compose with dedicated databases/roles and RabbitMQ event flows. Each service directory has its
+  own README; the Authentication Service reference remains in
   [`services/auth-service/README.md`](services/auth-service/README.md).
 
 ### Database initialization behavior
@@ -176,10 +178,10 @@ the internal ports: `postgres:5432`, `redis:6379`, `rabbitmq:5672`, `minio:9000`
 - `minio-init` waits for MinIO to be healthy, then creates the `photo-gallery` bucket
   (`--ignore-existing`) and sets its anonymous policy to `none` (private). Re-running
   `docker compose run --rm minio-init` is safe.
-- Later, the Media Service will connect over the internal network to `http://minio:9000` using
-  the MinIO credentials from environment variables, bucket `photo-gallery`, region `us-east-1`,
-  and path-style addressing. Originals and Sharp-generated variants live in MinIO; only object
-  keys and metadata live in `media_db`.
+- The Media Service connects over the internal network to `http://minio:9000` using the
+  MinIO credentials from environment variables, bucket `photo-gallery`, region `us-east-1`, and
+  path-style addressing. Originals and Sharp-generated variants live in MinIO; only object keys
+  and metadata live in `media_db`.
 
 ### Stop, start, restart, and data persistence
 
@@ -233,8 +235,14 @@ docker compose up -d client nginx
 Enable the API Gateway route flags in your local `.env` (`ENABLE_USER_ROUTE`,
 `ENABLE_ALBUM_ROUTE`, `ENABLE_MEDIA_ROUTE`, `ENABLE_COMMENT_ROUTE`, `ENABLE_SHARING_ROUTE`,
 `ENABLE_NOTIFICATION_ROUTE`, `ENABLE_REPORTING_ROUTE`) and recreate `api-gateway` to exercise
-the matching features. Frontend ownership and branch rules are in
-[`docs/FRONTEND_OWNERSHIP.md`](docs/FRONTEND_OWNERSHIP.md).
+the matching features. This is a local test setting only and is never committed. Frontend
+ownership and branch rules are in [`docs/FRONTEND_OWNERSHIP.md`](docs/FRONTEND_OWNERSHIP.md).
+
+The client implements all feature areas: auth/verification/password reset, profile and account
+settings, notifications, gallery/upload with processing status, albums with membership ordering,
+comments (create/edit/delete/replies), sharing (including public media links), and reporting.
+Verified checks: `npm run verify` runs typecheck + lint + 37 tests across 15 files + production
+build; `npm run test:e2e` runs Playwright smoke tests against the live stack.
 
 Full troubleshooting table: [`docs/DOCKER_INFRASTRUCTURE.md`](docs/DOCKER_INFRASTRUCTURE.md#16-troubleshooting).
 
@@ -258,14 +266,14 @@ photo-gallery-system/
 ├── infrastructure/               # Local configuration for supporting components
 │   ├── postgres/                 # init/01-create-service-databases.sh (databases + roles)
 │   ├── redis/                    # redis.conf (AOF, noeviction for BullMQ)
-│   ├── nginx/                    # conf.d/default.conf (infrastructure health only)
+│   ├── nginx/                    # conf.d/default.conf (SPA + /api proxy to gateway; /internal 404)
 │   ├── rabbitmq/                 # rabbitmq.conf
 │   └── minio/                    # Reserved for MinIO-specific config if needed
 ├── docs/                         # Architecture and engineering documentation
 │   ├── DEVELOPMENT_STANDARDS.md
 │   ├── DOCKER_INFRASTRUCTURE.md
 │   └── FRONTEND_OWNERSHIP.md
-├── docker-compose.yml            # Local infrastructure stack (project: photo-gallery-infra)
+├── docker-compose.yml            # Local full-stack Compose definition (project: photo-gallery-infra)
 ├── .env.example                  # Environment template; copy to .env (ignored)
 ├── .gitignore
 └── README.md
@@ -279,10 +287,9 @@ photo-gallery-system/
 | `infrastructure/` | Initialization scripts and configuration mounted into local containers (database bootstrap, Nginx config, RabbitMQ definitions, MinIO setup). |
 | `docs/` | Development standards and design documentation. |
 
-`services/auth-service/` is implemented (see its [README](services/auth-service/README.md)); the
-other service directories, workers, and `client/` remain placeholders at this stage and will be
-scaffolded in later steps following
-[`docs/DEVELOPMENT_STANDARDS.md`](docs/DEVELOPMENT_STANDARDS.md).
+All service directories under `services/`, the `workers/image-processing-worker/`, and the
+`client/` SPA are implemented and wired into `docker-compose.yml`. See each directory's README and
+the frontend documentation in [`client/README.md`](client/README.md).
 
 ## Data and storage decisions
 
@@ -299,56 +306,52 @@ scaffolded in later steps following
 
 ## Current status
 
-**Phase 4, Step 1 — project structure and development environment setup.** Complete.
+- **Local Docker infrastructure** — PostgreSQL (8 isolated databases/roles), Redis, RabbitMQ,
+  MinIO private bucket, Mailpit, and Nginx edge configured in Compose with health checks and
+  persistent volumes.
+- **Backend services** — Authentication, User/Profile, Album, Media, Comment, Sharing,
+  Notification, Reporting, API Gateway, and the image-processing worker implemented, merged on
+  `develop`, containerized, and verified healthy in the full Compose stack. Each service has its
+  own README documenting endpoints, schema, configuration, tests, and limitations.
+- **Frontend SPA** — `client/` implements all routes: auth, verification/password reset, profile
+  and account settings, notifications, gallery/media (upload progress, processing status,
+  thumbnails, detail, lightbox, delete), albums (CRUD, membership ordering, picker), comments,
+  sharing (management + public resolution + public media links), and reporting. It is served by
+  the `client` container behind Nginx at `http://localhost:8080` and talks only to `/api/v1`
+  through the API Gateway. Frontend `npm run verify` passes (typecheck, lint, 15 test files /
+  37 tests, production build) and the Playwright smoke suite passes against the running stack.
+- **Verification (2026-12-24)** — live browser flow confirmed login, upload to READY, media
+  viewing, media/album comments, public media share creation and anonymous viewing, album
+  creation + add media, shared list, reports, notifications, and account pages through Nginx
+  and the gateway.
 
-**Phase 4, Step 2 — local Docker infrastructure setup.** Complete:
+- **Public album and media shares** render through `/share/:token` using `X-Share-Token`:
+  resolved share metadata plus authorized album media/thumbnails or individual media content.
+  Album Service share-token-aware reads and Media Service share access checks support anonymous
+  public album viewing; tokens stay in request headers/body, never backend URLs/query strings.
+- Anonymous public media/album content access performs internal access checks between Media,
+  Album, and Sharing services; local Compose config supplies `INTERNAL_SERVICE_TOKEN` to them.
 
-- `docker-compose.yml` for PostgreSQL, Redis, RabbitMQ, MinIO (+ bucket init), Mailpit, and Nginx
-  on the dedicated `photo-gallery-internal` network with named persistent volumes and health
-  checks.
-- `.env.example` with all infrastructure credentials and host ports as configurable values.
-- Database bootstrap script creating eight isolated service databases/roles.
-- Nginx infrastructure health endpoint (`GET /healthz`).
-- Documentation in `README.md` and `docs/DOCKER_INFRASTRUCTURE.md`.
+Known limitations:
 
-**Authentication Service — Complete:**
-
-- `services/auth-service/` implements the full authentication lifecycle with strict TypeScript,
-  layered architecture (routes → middleware → controllers → services → repositories), Prisma schema
-  + migrations for `auth_db` (baseline tables plus the `auth_outbox_events` transactional outbox),
-  Redis rate limiting, Mailpit email templates, and reliable RabbitMQ domain-event delivery via a
-  background outbox dispatcher (confirm channel, retries with backoff, permanent-failure quarantine,
-  bounded retention cleanup, graceful shutdown).
-- Dockerfile (multi-stage, pinned Node 24.24.0, unprivileged runtime) integrated into
-  `docker-compose.yml` as `auth-service-migrate` and `auth-service`, published on
-  `127.0.0.1:4001` only; no Nginx routing yet.
-- Unit and integration tests against isolated `auth_db_test` and real local PostgreSQL, Redis,
-  Mailpit, and RabbitMQ.
-- Full API reference, security design, schema, and known limitations in
-  [`services/auth-service/README.md`](services/auth-service/README.md).
-
-Not yet implemented:
-
-- Other microservices (`api-gateway`, `user-service`, `album-service`, `media-service`,
-  `comment-service`, `sharing-service`, `notification-service`, `reporting-service`), workers, and
-  the React frontend are still placeholders and are not part of `docker-compose.yml`.
-- Nginx has **no** API routes, authentication, or upstream services configured yet — only the
-  infrastructure health endpoint works; the auth service is reachable directly on localhost.
-- RabbitMQ consumers/queues for auth events and MinIO service-specific credentials/policies beyond
-  the private `photo-gallery` bucket are not configured yet.
-- Authentication Service limitations (documented in its README): event delivery is at-least-once,
-  not exactly-once (retries reuse the same `eventId`, so consumers must deduplicate by `eventId`);
-  terminal `FAILED` outbox rows require manual inspection/replay; stateless access tokens remain
-  valid until TTL expiry after logout; only the immediately previous refresh token is tracked for
-  reuse detection; rate limiting is per-IP only.
+- User Service has no avatar field yet, so avatars use initials.
+- Authentication event delivery is at-least-once (consumers deduplicate by `eventId`); stateless
+  access tokens remain valid until TTL expiry after logout; rate limiting is per-IP; see service
+  READMEs for full limitations.
+- The final system-wide security review and some service integration test suites remain open;
+  see [`PROGRESS.md`](PROGRESS.md).
 
 ## Documentation
 
-- [`client/README.md`](client/README.md) — frontend structure, scripts, shared API/auth/UI
-  contracts, forms/loading/error patterns, testing, and environment variables.
-- [`services/auth-service/README.md`](services/auth-service/README.md) — Authentication Service
-  endpoints, examples, validation, security, schema/migrations, email, Redis, RabbitMQ events,
-  Docker, tests, and limitations.
+- [`client/README.md`](client/README.md) — frontend structure, feature coverage, scripts, E2E
+  instructions, shared API/auth/UI contracts, forms/loading/error patterns, testing, backend
+  notes, and environment variables.
+- [`services/*/README.md`](services/) — per-service API reference, validation, security, schema,
+  events, Docker, tests, and limitations (including
+  [`services/auth-service/README.md`](services/auth-service/README.md) and
+  [`workers/image-processing-worker/README.md`](workers/image-processing-worker/README.md)).
+- [`docs/FRONTEND_OWNERSHIP.md`](docs/FRONTEND_OWNERSHIP.md) — frontend ownership split, route
+  map, completion status, and integration verification notes.
 - [`docs/DEVELOPMENT_STANDARDS.md`](docs/DEVELOPMENT_STANDARDS.md) — naming conventions, service
   structure, and development rules.
 - [`docs/DOCKER_INFRASTRUCTURE.md`](docs/DOCKER_INFRASTRUCTURE.md) — infrastructure services,

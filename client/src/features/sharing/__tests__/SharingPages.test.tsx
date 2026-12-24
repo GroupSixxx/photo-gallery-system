@@ -54,9 +54,9 @@ describe('ShareResourceDialog', () => {
     expect(
       await screen.findByText(/copy this link now/i),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText(/public share url/i)).toHaveValue(
-      expect.stringContaining('/share/public-token-1234567890'),
-    );
+    expect(
+      (screen.getByLabelText(/public share url/i) as HTMLInputElement).value,
+    ).toContain('/share/public-token-1234567890');
     expect(createPayload).toMatchObject({
       resourceType: 'MEDIA',
       resourceId: '55555555-5555-4555-8555-555555555555',

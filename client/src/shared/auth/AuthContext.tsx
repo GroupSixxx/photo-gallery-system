@@ -50,14 +50,20 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
     let cancelled = false;
 
     async function bootstrap(): Promise<void> {
-      if (!tokenStore.hasRefreshToken()) {
+      const hasAccessToken = tokenStore.getAccessToken() !== null;
+      if (!hasAccessToken && !tokenStore.hasRefreshToken()) {
         setIsLoading(false);
         return;
       }
-      const tokens = await refreshStoredSession();
-      if (!tokens) {
-        if (!cancelled) setIsLoading(false);
-        return;
+      // An in-memory access token may already be present (for example after
+      // login during a test or a soft remount); use it directly. On a fresh
+      // page load only the refresh token persists, so rotate it first.
+      if (!hasAccessToken) {
+        const tokens = await refreshStoredSession();
+        if (!tokens) {
+          if (!cancelled) setIsLoading(false);
+          return;
+        }
       }
       try {
         const me = await authApi.getMe();

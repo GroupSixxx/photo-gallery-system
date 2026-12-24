@@ -1,8 +1,13 @@
 # Frontend Ownership and Work Split — Mahi & Meaza
 
-**Status:** Active · **Scope:** `client/` and the root integration files needed to serve it
+**Status:** Complete · **Scope:** `client/` and the root integration files needed to serve it
 **Related:** [`PROGRESS.md`](../PROGRESS.md) Section 5, [`DEVELOPMENT_STANDARDS.md`](DEVELOPMENT_STANDARDS.md),
 [`MICROSERVICE_CONTRACTS.md`](MICROSERVICE_CONTRACTS.md)
+
+> **Final state (2026-12-24):** Foundation merged at `87c6101` (PR #13), account features
+> merged at `d335e8d` (PR #14), gallery features merged at `c27eeef` (PR #15), and album-sharing
+> fixes merged at `a7db8b3` (PR #16). All frontend routes are implemented and served by the
+> `client` container through Nginx at `http://127.0.0.1:8080`. Final verification recorded in §8.
 
 This plan splits **all** frontend work (Foundation A–J) between **Mahi (Mahlet)** and **Meaza**
 while keeping file ownership disjoint so the two branches can progress in parallel without merge
@@ -175,8 +180,8 @@ after the foundation merge must be additive or coordinated before feature work s
 | `/reports` | Protected | Meaza | `features/reporting/routes.tsx` | `/reports/summary`, `/reports/activity`, `/reports/storage` |
 | `/`, `*` redirects and 404 | — | Mahi | `src/app/router.tsx` | — |
 
-`features/comments` has no standalone URL; it exports `CommentSection` used inside album, media,
-and shared views (all owned by Meaza).
+`features/comments` has no standalone URL; it exports `CommentSection` and is embedded in the album
+and media detail views (both owned by Meaza).
 
 ---
 
@@ -232,8 +237,8 @@ and shared views (all owned by Meaza).
 - [x] Shared responsive/a11y primitives, form validation pattern (React Hook Form + Zod), loading/error/empty components.
 - [x] Test infrastructure (`src/test/**`) and unit/component tests for auth/profile/notifications.
 - [x] Final typecheck/lint/test/build verification scripts and CI-ready commands.
-- [ ] Own and update `PROGRESS.md`, root README/docs, `.env.example`, Compose/Nginx integration after both feature PRs merge.
-- [ ] Review Meaza's PR for shared-contract adherence and cross-feature integration.
+- [x] Own and update `PROGRESS.md`, root README/docs, `.env.example`, Compose/Nginx integration after both feature PRs merge.
+- [x] Review Meaza's PR for shared-contract adherence and cross-feature integration. *(No direct `fetch`/API base bypasses; features use `@/features/<domain>` barrels and shared `httpClient`/UI/test utilities. Fixed integration issues: token-seeded auth bootstrap, test URL mocking/share URL matcher, E2E strict heading selectors, and Media Service anonymous public-share access checks using `INTERNAL_SERVICE_TOKEN`.)*
 
 ---
 
@@ -241,52 +246,52 @@ and shared views (all owned by Meaza).
 
 #### Album UI — D1–D6 (all Meaza)
 
-- [ ] D1 Album listing (`/albums`; `GET /albums?page&pageSize&sortBy&sortOrder`, pagination, empty/error/loading states).
-- [ ] D2 Album creation (`POST /albums` with `title` ≤120, optional `description` ≤2000; modal/page + validation).
-- [ ] D3 Album details (`/albums/:albumId`; `GET /albums/:albumId`, `GET /albums/:albumId/media`; add/remove media membership via `/albums/:albumId/media` and reorder via `PUT /albums/:albumId/media/order`; resolve media metadata/thumbnails through media APIs; embed `CommentSection` and sharing controls owned by Meaza).
-- [ ] D4 Album editing (`PATCH /albums/:albumId`, inline form/dialog).
-- [ ] D5 Album deletion (`DELETE /albums/:albumId`, confirm dialog, navigate back to `/albums`).
-- [ ] D6 Album navigation (breadcrumbs/back links/album switcher within feature; do not edit shared `AppLayout`).
+- [x] D1 Album listing (`/albums`; `GET /albums?page&pageSize&sortBy&sortOrder`, pagination, empty/error/loading states).
+- [x] D2 Album creation (`POST /albums` with `title` ≤120, optional `description` ≤2000; modal/page + validation).
+- [x] D3 Album details (`/albums/:albumId`; `GET /albums/:albumId`, `GET /albums/:albumId/media`; add/remove media membership via `/albums/:albumId/media` and reorder via `PUT /albums/:albumId/media/order`; resolve media metadata/thumbnails through media APIs; embed `CommentSection` and sharing controls owned by Meaza).
+- [x] D4 Album editing (`PATCH /albums/:albumId`, inline form/dialog).
+- [x] D5 Album deletion (`DELETE /albums/:albumId`, confirm dialog, navigate back to `/albums`).
+- [x] D6 Album navigation (breadcrumbs/back links/album switcher within feature; do not edit shared `AppLayout`).
 
 #### Media Gallery UI — E1–E8 (all Meaza)
 
-- [ ] E1 Image upload (`POST /media-items` multipart field `file`, optional `originAlbumId`; accept image/jpeg, image/png, image/webp only, up to configured upload limit; use shared `uploadWithProgress`).
-- [ ] E2 Upload progress (per-file progress, queue, cancel/retry if supported, success/error summary; poll/invalidate gallery while status is `PENDING`/`PROCESSING`).
-- [ ] E3 Image gallery (`/gallery`; `GET /media-items?page&limit&status`, pagination/infinite scroll, status display).
-- [ ] E4 Image details (`/media/:mediaId`; metadata, processing status/error, variants, delete action).
-- [ ] E5 Image viewer (lightbox with keyboard controls, focus handling, prev/next, zoom; reused by album/shared views).
-- [ ] E6 Thumbnail display (`GET /media-items/:mediaId/content?variant=thumbnail`; fetch via shared `fetchBlob`/blob URL because Bearer header cannot be set on `<img>`; placeholder while `PENDING`/`PROCESSING` or `FAILED`).
-- [ ] E7 Image deletion (`DELETE /media-items/:mediaId`; confirm, remove from cache, refresh album views as needed).
-- [ ] E8 Pagination or infinite scrolling (accessible pagination/load-more with page metadata from backend).
+- [x] E1 Image upload (`POST /media-items` multipart field `file`, optional `originAlbumId`; accept image/jpeg, image/png, image/webp only, up to configured upload limit; use shared `uploadWithProgress`).
+- [x] E2 Upload progress (per-file progress, queue, cancel/retry if supported, success/error summary; poll/invalidate gallery while status is `PENDING`/`PROCESSING`).
+- [x] E3 Image gallery (`/gallery`; `GET /media-items?page&limit&status`, pagination/infinite scroll, status display).
+- [x] E4 Image details (`/media/:mediaId`; metadata, processing status/error, variants, delete action).
+- [x] E5 Image viewer (lightbox with keyboard controls, focus handling, prev/next, zoom; reused by album/shared views).
+- [x] E6 Thumbnail display (`GET /media-items/:mediaId/content?variant=thumbnail`; fetch via shared `fetchBlob`/blob URL because Bearer header cannot be set on `<img>`; placeholder while `PENDING`/`PROCESSING` or `FAILED`).
+- [x] E7 Image deletion (`DELETE /media-items/:mediaId`; confirm, remove from cache, refresh album views as needed).
+- [x] E8 Pagination or infinite scrolling (accessible pagination/load-more with page metadata from backend).
 
 #### Comments UI — F1–F4 (all Meaza)
 
-- [ ] F1 Comment listing (`GET /comments?targetType=ALBUM|MEDIA&targetId=...&page...`; replies/parentId if needed; resolve author display via `/users/:userId`, fallback label for anonymous/public).
-- [ ] F2 Create comment (`POST /comments` with `targetType`, `targetId`, `content` ≤2000, optional `parentId`).
-- [ ] F3 Edit comment (`PATCH /comments/:commentId`, own-author check using `useAuth().user.userId`).
-- [ ] F4 Delete comment (`DELETE /comments/:commentId`, confirm, cache invalidation).
-- [ ] Export `CommentSection` from `features/comments/index.ts` for use in album, media detail, and shared views.
+- [x] F1 Comment listing (`GET /comments?targetType=ALBUM|MEDIA&targetId=...&page...`; replies/parentId if needed; resolve author display via `/users/:userId`, fallback label for anonymous/public).
+- [x] F2 Create comment (`POST /comments` with `targetType`, `targetId`, `content` ≤2000, optional `parentId`).
+- [x] F3 Edit comment (`PATCH /comments/:commentId`, own-author check using `useAuth().user.userId`).
+- [x] F4 Delete comment (`DELETE /comments/:commentId`, confirm, cache invalidation).
+- [x] Export `CommentSection` from `features/comments/index.ts` for use in album and media detail views.
 
 #### Sharing UI — G1–G4 (all Meaza)
 
-- [ ] G1 Share album (create user or public share via `POST /sharing/shares`; choose `ALBUM` + album ID, permission `VIEW`/`COMMENT`/`EDIT`, recipient or public, optional expiry; show returned token **once** for public links).
-- [ ] G2 Manage sharing permissions (`/shared`; outgoing `GET /sharing/shares` and incoming `GET /sharing/shares/incoming`; update `PATCH /sharing/shares/:shareId`, revoke `DELETE /sharing/shares/:shareId`; status filters).
-- [ ] G3 Public share access (`/share/:token`; `POST /sharing/public/resolve` with token in body — never in a backend URL/log; handle expired/revoked/not-found states).
-- [ ] G4 Shared album view (render resolved share metadata and authorized media/content using `X-Share-Token` header; use same-origin shared media components; note backend gap: Album Service currently has owner-only read endpoints, so verify/flag the public album media retrieval contract with the backend owner before final integration).
+- [x] G1 Share album (create user or public share via `POST /sharing/shares`; choose `ALBUM` + album ID, permission `VIEW`/`COMMENT`/`EDIT`, recipient or public, optional expiry; show returned token **once** for public links).
+- [x] G2 Manage sharing permissions (`/shared`; outgoing `GET /sharing/shares` and incoming `GET /sharing/shares/incoming`; update `PATCH /sharing/shares/:shareId`, revoke `DELETE /sharing/shares/:shareId`; status filters).
+- [x] G3 Public share access (`/share/:token`; `POST /sharing/public/resolve` with token in body — never in a backend URL/log; handle expired/revoked/not-found states).
+- [x] G4 Shared album view (render resolved share metadata and authorized album media/content using `X-Share-Token`; public album and media links both render fully, including anonymous album grid/lightbox).
 
 #### Reporting UI — I1–I4 (all Meaza)
 
-- [ ] I1 Reporting dashboard (`/reports`; overview cards with summary + storage + activity sections).
-- [ ] I2 Statistics (`GET /reports/summary`: album/media counts, storage totals, comments, shares, notification counts).
-- [ ] I3 Usage information (`GET /reports/storage` breakdown by MIME/status; `GET /reports/activity` date filter + pagination).
-- [ ] I4 Appropriate charts and summaries (use the chart dependency installed in foundation or accessible SVG/CSS charts; label units and empty states).
+- [x] I1 Reporting dashboard (`/reports`; overview cards with summary + storage + activity sections).
+- [x] I2 Statistics (`GET /reports/summary`: album/media counts, storage totals, comments, shares, notification counts).
+- [x] I3 Usage information (`GET /reports/storage` breakdown by MIME/status; `GET /reports/activity` date filter + pagination).
+- [x] I4 Appropriate charts and summaries (use the chart dependency installed in foundation or accessible SVG/CSS charts; label units and empty states).
 
 #### Quality + E2E — Meaza
 
-- [ ] Unit/component/integration tests inside each of her five feature folders (`__tests__/**`), mocking HTTP with MSW.
-- [ ] Full-stack browser E2E smoke in `client/e2e/**` using the foundation's Playwright setup (auth setup, media upload → gallery, album create/add media, comment create/edit/delete, sharing flow, reports page).
-- [ ] Apply responsive design, accessibility, form validation, error/empty/loading states to every feature she owns.
-- [ ] Run typecheck/lint/test/build on her branch; report `PROGRESS.md` checkbox status to Mahi for the final docs update.
+- [x] Unit/component/integration tests inside each of her five feature folders (`__tests__/**`), mocking HTTP with MSW.
+- [x] Full-stack browser E2E smoke in `client/e2e/**` using the foundation's Playwright setup (auth setup, media upload → gallery, album create/add media, comment create/edit/delete, sharing flow, reports page).
+- [x] Apply responsive design, accessibility, form validation, error/empty/loading states to every feature she owns.
+- [x] Run typecheck/lint/test/build on her branch; report `PROGRESS.md` checkbox status to Mahi for the final docs update.
 
 ---
 
@@ -347,9 +352,28 @@ and shared views (all owned by Meaza).
   local test setting only, not committed.
 - **Media content auth:** `/api/v1/media-items/:id/content` is not served through plain `<img src>`
   for private media; use the foundation's authenticated blob helper. Public shares pass
-  `X-Share-Token` via fetch/header rather than putting the token in a URL.
-- **Backend contract gaps to flag during integration:** (a) no avatar field in User Service — use
-  initials placeholder; (b) Album Service read endpoints are currently owner-only, so public shared
-  album media viewing needs a backend share-token-aware path or must be limited to what current
-  APIs expose; (c) comment author names require authenticated User Service reads; show a safe
-  fallback for anonymous public viewers.
+  `X-Share-Token` via fetch/header rather than putting the token in a URL. Anonymous public media
+  access checks call Sharing Service's `/internal/v1/sharing/access-checks` with the shared
+  `INTERNAL_SERVICE_TOKEN`; `docker-compose.yml` now provides that token to `media-service` (fixed
+  during final integration).
+- **Backend contract gaps confirmed during integration:** (a) no avatar field in User Service — use
+  initials placeholder; (b) comment author names require authenticated User Service reads and fall
+  back safely for anonymous viewers. Public album share support is wired through share-token-aware
+  Album/Media endpoints and `INTERNAL_SERVICE_TOKEN` internal access checks.
+
+### Final verification snapshot (2026-12-24)
+
+- `client/npm run verify`: typecheck, lint, 15 test files / 37 tests, production build all pass.
+- `services/media-service`: typecheck, lint, 4 unit test files / 22 tests pass; service images
+  (`client`, `album-service`, `media-service`, `comment-service`) rebuilt after PR #16 and
+  containers healthy.
+- Docker Compose stack healthy (client, api-gateway, all services + worker, infrastructure, Nginx).
+- `client/e2e` Playwright smoke: 2/2 passing against `http://127.0.0.1:8080` (including opening a
+  newly created public album share and verifying its page renders).
+- Full browser flow verified against the live stack: login, upload with progress, processing to
+  `READY`, thumbnail content, media detail/comments, public media share creation + anonymous
+  viewing, `/shared`, album create/add media/comment, `/reports`, `/notifications`,
+  `/settings/profile`, `/settings/account`.
+- API-level verification: album membership, comments list/create, share resolve, public media
+  metadata/content with `X-Share-Token`, public album detail/media grid/media content with
+  `X-Share-Token` + `X-Share-Album-Id`, and reporting summary/storage/activity endpoints.

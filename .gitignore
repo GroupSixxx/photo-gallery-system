@@ -28,6 +28,8 @@ yarn-debug.log*
 .nyc_output/
 .eslintcache
 .turbo/
+test-results/
+playwright-report/
 
 # Prisma local artifacts
 **/prisma/*.db

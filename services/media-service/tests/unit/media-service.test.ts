@@ -75,7 +75,10 @@ describe('MediaService unit behavior', () => {
 
     const service = new MediaService({
       repository,
-      sharingClient: { canViewMedia: vi.fn().mockResolvedValue(false) },
+      sharingClient: {
+        canViewMedia: vi.fn().mockResolvedValue(false),
+        canViewAlbum: vi.fn().mockResolvedValue(false),
+      },
     });
 
     await expect(
@@ -115,7 +118,10 @@ describe('MediaService unit behavior', () => {
 
     const service = new MediaService({
       repository,
-      sharingClient: { canViewMedia: vi.fn().mockResolvedValue(true) },
+      sharingClient: {
+        canViewMedia: vi.fn().mockResolvedValue(true),
+        canViewAlbum: vi.fn().mockResolvedValue(true),
+      },
     });
 
     const allowed = await service.getMediaMetadata({
