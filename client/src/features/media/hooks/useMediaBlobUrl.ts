@@ -6,6 +6,7 @@ export interface UseMediaBlobUrlOptions {
   mediaId: string;
   variant?: MediaVariantName;
   shareToken?: string;
+  shareAlbumId?: string;
   enabled?: boolean;
 }
 
@@ -23,6 +24,7 @@ export function useMediaBlobUrl({
   mediaId,
   variant,
   shareToken,
+  shareAlbumId,
   enabled = true,
 }: UseMediaBlobUrlOptions): UseMediaBlobUrlResult {
   const [state, setState] = useState<{
@@ -37,7 +39,7 @@ export function useMediaBlobUrl({
     error: null,
   });
 
-  const requestKey = `${mediaId}|${variant ?? 'original'}|${shareToken ?? ''}|${enabled}`;
+  const requestKey = `${mediaId}|${variant ?? 'original'}|${shareToken ?? ''}|${shareAlbumId ?? ''}|${enabled}`;
 
   useEffect(() => {
     if (!enabled || !mediaId) {
@@ -62,6 +64,7 @@ export function useMediaBlobUrl({
           blob = await mediaApi.fetchMediaBlob(mediaId, {
             variant,
             shareToken,
+            shareAlbumId,
             signal: controller.signal,
           });
         } catch (err) {
@@ -73,6 +76,7 @@ export function useMediaBlobUrl({
           ) {
             blob = await mediaApi.fetchMediaBlob(mediaId, {
               shareToken,
+              shareAlbumId,
               signal: controller.signal,
             });
           } else {
@@ -116,7 +120,7 @@ export function useMediaBlobUrl({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [enabled, mediaId, requestKey, shareToken, variant]);
+  }, [enabled, mediaId, requestKey, shareAlbumId, shareToken, variant]);
 
   if (!enabled || !mediaId) {
     return { objectUrl: null, isLoading: false, error: null };

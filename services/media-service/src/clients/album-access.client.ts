@@ -7,13 +7,15 @@ export interface AlbumAccessClient {
     bearerToken: string;
     requestId?: string;
   }): Promise<void>;
+  isMediaInAlbum(input: {
+    albumId: string;
+    mediaId: string;
+    requestId?: string;
+  }): Promise<boolean>;
 }
 
 /**
- * Optional REST lookup to Album Service before recording historical `originAlbumId`.
- * When `ALBUM_SERVICE_URL` is not configured (local isolated dev before Album Service
- * lands), logs no outbound call and allows null/provided UUID to be stored strictly
- * as non-authoritative historical upload context.
+ * Internal REST lookup client to Album Service.
  */
 export const albumAccessClient: AlbumAccessClient = {
   async assertCanReferenceOriginAlbum({ albumId, bearerToken, requestId }): Promise<void> {
@@ -49,6 +51,40 @@ export const albumAccessClient: AlbumAccessClient = {
         throw Errors.serviceUnavailable('Album Service request timed out.');
       }
       throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+
+  async isMediaInAlbum({ albumId, mediaId, requestId }): Promise<boolean> {
+    if (!config.ALBUM_SERVICE_URL || !config.INTERNAL_SERVICE_TOKEN) {
+      return false;
+    }
+
+    const url = new URL(
+      `/internal/v1/albums/${encodeURIComponent(albumId)}/media/${encodeURIComponent(mediaId)}`,
+      config.ALBUM_SERVICE_URL,
+    );
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), config.INTERNAL_HTTP_TIMEOUT_MS);
+    timer.unref?.();
+
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${config.INTERNAL_SERVICE_TOKEN}`,
+          ...(requestId ? { 'X-Request-Id': requestId } : {}),
+        },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        return false;
+      }
+      const body = (await response.json()) as { data?: { exists?: unknown } };
+      return body.data?.exists === true;
+    } catch {
+      return false;
     } finally {
       clearTimeout(timer);
     }

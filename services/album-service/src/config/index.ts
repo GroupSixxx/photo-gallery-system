@@ -102,6 +102,11 @@ const configSchema = z
     // Album Service stays strictly owner-only (fail closed).
     SHARING_SERVICE_URL: z.url().optional(),
     SHARING_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(5_000),
+
+    // Shared internal service-to-service token (D-16 v1 baseline).
+    // Required for anonymous share-token checks against Sharing Service and
+    // for internal membership lookups from Media Service.
+    INTERNAL_SERVICE_TOKEN: z.string().min(32).optional(),
   })
   .superRefine((data, ctx) => {
     const databaseName = databaseNameFromUrl(data.DATABASE_URL);
@@ -129,7 +134,15 @@ export interface AppConfig extends RawConfig {
  * can assert failure modes without mutating the real process environment.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
-  const parsed = configSchema.safeParse(env);
+  const normalizedEnv: NodeJS.ProcessEnv = { ...env };
+  if (!normalizedEnv.SHARING_SERVICE_URL?.trim()) {
+    delete normalizedEnv.SHARING_SERVICE_URL;
+  }
+  if (!normalizedEnv.INTERNAL_SERVICE_TOKEN?.trim()) {
+    delete normalizedEnv.INTERNAL_SERVICE_TOKEN;
+  }
+
+  const parsed = configSchema.safeParse(normalizedEnv);
 
   if (!parsed.success) {
     const details = parsed.error.issues

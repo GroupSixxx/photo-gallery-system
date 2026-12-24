@@ -15,6 +15,7 @@ import {
   mediaServiceClient,
   type MediaValidationClient,
 } from './media.client';
+import { sharingAccessClient, type SharingAccessClient } from './sharing.client';
 
 export interface AlbumDto {
   albumId: string;
@@ -23,6 +24,7 @@ export interface AlbumDto {
   description: string | null;
   createdAt: string;
   updatedAt: string;
+  effectivePermission?: 'VIEW' | 'COMMENT' | 'EDIT';
 }
 
 export interface AlbumMediaDto {
@@ -84,12 +86,19 @@ type OutboxRepository = Pick<typeof outboxEventRepository, 'enqueue'>;
 type ProcessedEventsRepository = Pick<typeof processedMediaEventRepository, 'hasDeletionTombstone'>;
 type LogSink = Pick<typeof logger, 'debug' | 'info' | 'warn' | 'error'>;
 
+export interface AlbumReadAccessContext {
+  bearerToken?: string;
+  shareToken?: string;
+  requestId?: string;
+}
+
 export interface AlbumServiceDependencies {
   albums?: AlbumRepository;
   albumMedia?: AlbumMediaRepository;
   outbox?: OutboxRepository;
   processedEvents?: ProcessedEventsRepository;
   mediaClient?: MediaValidationClient;
+  sharingClient?: SharingAccessClient;
   transact?: TransactionRunner;
   clock?: () => Date;
   generateEventId?: () => string;
@@ -145,6 +154,7 @@ export class AlbumService {
   private readonly outbox: OutboxRepository;
   private readonly processedEvents: ProcessedEventsRepository;
   private readonly mediaClient: MediaValidationClient;
+  private readonly sharingClient: SharingAccessClient;
   private readonly transact: TransactionRunner;
   private readonly clock: () => Date;
   private readonly generateEventId: () => string;
@@ -156,6 +166,7 @@ export class AlbumService {
     this.outbox = dependencies.outbox ?? outboxEventRepository;
     this.processedEvents = dependencies.processedEvents ?? processedMediaEventRepository;
     this.mediaClient = dependencies.mediaClient ?? mediaServiceClient;
+    this.sharingClient = dependencies.sharingClient ?? sharingAccessClient;
     this.transact = dependencies.transact ?? defaultTransact;
     this.clock = dependencies.clock ?? (() => new Date());
     this.generateEventId = dependencies.generateEventId ?? randomUUID;
@@ -181,13 +192,71 @@ export class AlbumService {
     };
   }
 
-  async getAlbum(albumId: string, callerId: string): Promise<AlbumDto> {
+  private async resolveViewPermission(
+    album: Album,
+    callerId: string | null,
+    access: AlbumReadAccessContext = {},
+  ): Promise<'VIEW' | 'COMMENT' | 'EDIT'> {
+    if (callerId && album.ownerId === callerId) {
+      return 'EDIT';
+    }
+    if (!callerId && !access.shareToken) {
+      throw Errors.unauthenticated();
+    }
+    const result = await this.sharingClient.checkAlbumAccess({
+      albumId: album.id,
+      requiredPermission: 'VIEW',
+      actorUserId: callerId,
+      bearerToken: access.bearerToken,
+      shareToken: access.shareToken,
+      requestId: access.requestId,
+    });
+    if (!result.allowed) {
+      throw callerId
+        ? Errors.forbidden('You do not have permission to access this album.')
+        : Errors.unauthenticated();
+    }
+    return result.effectivePermission ?? 'VIEW';
+  }
+
+  private async assertCanEditAlbum(
+    album: Album,
+    callerId: string,
+    access: AlbumReadAccessContext = {},
+  ): Promise<void> {
+    if (album.ownerId === callerId) {
+      return;
+    }
+    const allowed = await this.sharingClient.canAccessAlbum({
+      albumId: album.id,
+      requiredPermission: 'EDIT',
+      actorUserId: callerId,
+      bearerToken: access.bearerToken,
+      shareToken: access.shareToken,
+      requestId: access.requestId,
+    });
+    if (!allowed) {
+      throw Errors.forbidden('You do not have permission to edit this album.');
+    }
+  }
+
+  async getAlbum(
+    albumId: string,
+    callerId: string | null,
+    access: AlbumReadAccessContext = {},
+  ): Promise<AlbumDto> {
+    if (!callerId && !access.shareToken) {
+      throw Errors.unauthenticated();
+    }
     const album = await this.albums.findActiveById(albumId);
     if (!album) {
       throw Errors.notFound('Album not found.');
     }
-    assertOwner(album, callerId);
-    return toAlbumDto(album);
+    const effectivePermission = await this.resolveViewPermission(album, callerId, access);
+    return {
+      ...toAlbumDto(album),
+      effectivePermission,
+    };
   }
 
   async createAlbum(
@@ -236,9 +305,17 @@ export class AlbumService {
     callerId: string,
     input: UpdateAlbumInput,
     context: EventContext = {},
+    access: AlbumReadAccessContext = {},
   ): Promise<AlbumDto> {
+    // Check edit permission outside the DB transaction (never call Sharing Service under a lock).
+    const preview = await this.albums.findActiveById(albumId);
+    if (!preview) {
+      throw Errors.notFound('Album not found.');
+    }
+    await this.assertCanEditAlbum(preview, callerId, access);
+
     const updated = await this.transact(async (tx) => {
-      const album = await this.lockOwnedAlbum(albumId, callerId, tx);
+      const album = await this.lockActiveAlbum(albumId, tx);
 
       const changedFields: string[] = [];
       if (input.title !== undefined && input.title !== album.title) {
@@ -315,14 +392,18 @@ export class AlbumService {
 
   async listAlbumMedia(
     albumId: string,
-    callerId: string,
+    callerId: string | null,
     input: ListAlbumMediaInput,
+    access: AlbumReadAccessContext = {},
   ): Promise<PaginatedResult<AlbumMediaDto>> {
+    if (!callerId && !access.shareToken) {
+      throw Errors.unauthenticated();
+    }
     const album = await this.albums.findActiveById(albumId);
     if (!album) {
       throw Errors.notFound('Album not found.');
     }
-    assertOwner(album, callerId);
+    await this.resolveViewPermission(album, callerId, access);
 
     const skip = (input.page - 1) * input.pageSize;
     const { items, total } = await this.albumMedia.listByAlbum(albumId, {
@@ -454,9 +535,16 @@ export class AlbumService {
     callerId: string;
     mediaId: string;
     context?: EventContext;
+    access?: AlbumReadAccessContext;
   }): Promise<void> {
+    const preview = await this.albums.findActiveById(input.albumId);
+    if (!preview) {
+      throw Errors.notFound('Album not found.');
+    }
+    await this.assertCanEditAlbum(preview, input.callerId, input.access);
+
     await this.transact(async (tx) => {
-      await this.lockOwnedAlbum(input.albumId, input.callerId, tx);
+      const album = await this.lockActiveAlbum(input.albumId, tx);
 
       const existing = await this.albumMedia.findByAlbumAndMedia(
         input.albumId,
@@ -487,7 +575,7 @@ export class AlbumService {
         {
           albumId: input.albumId,
           mediaId: input.mediaId,
-          ownerId: input.callerId,
+          ownerId: album.ownerId,
           removedAt: removedAt.toISOString(),
         },
         removedAt,
@@ -498,7 +586,7 @@ export class AlbumService {
     this.log.debug('Album media removed', {
       albumId: input.albumId,
       mediaId: input.mediaId,
-      ownerId: input.callerId,
+      actorId: input.callerId,
     });
   }
 
@@ -507,9 +595,16 @@ export class AlbumService {
     callerId: string;
     orderedMediaIds: string[];
     context?: EventContext;
+    access?: AlbumReadAccessContext;
   }): Promise<ReorderResult> {
+    const preview = await this.albums.findActiveById(input.albumId);
+    if (!preview) {
+      throw Errors.notFound('Album not found.');
+    }
+    await this.assertCanEditAlbum(preview, input.callerId, input.access);
+
     const result = await this.transact(async (tx) => {
-      await this.lockOwnedAlbum(input.albumId, input.callerId, tx);
+      const album = await this.lockActiveAlbum(input.albumId, tx);
 
       if (new Set(input.orderedMediaIds).size !== input.orderedMediaIds.length) {
         throw Errors.validation([
@@ -541,7 +636,7 @@ export class AlbumService {
         ALBUM_EVENT_TYPES.MEDIA_REORDERED,
         {
           albumId: input.albumId,
-          ownerId: input.callerId,
+          ownerId: album.ownerId,
           orderedMediaIds: input.orderedMediaIds,
           reorderedAt: reorderedAt.toISOString(),
         },
@@ -562,6 +657,17 @@ export class AlbumService {
       count: input.orderedMediaIds.length,
     });
     return result;
+  }
+
+  private async lockActiveAlbum(
+    albumId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<Album> {
+    const album = await this.albums.findActiveByIdForUpdate(albumId, tx);
+    if (!album) {
+      throw Errors.notFound('Album not found.');
+    }
+    return album;
   }
 
   private async lockOwnedAlbum(

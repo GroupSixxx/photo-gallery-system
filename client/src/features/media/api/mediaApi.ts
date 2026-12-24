@@ -55,11 +55,13 @@ export interface UploadMediaOptions {
 export interface FetchMediaBlobOptions {
   variant?: MediaVariantName;
   shareToken?: string;
+  shareAlbumId?: string;
   signal?: AbortSignal;
 }
 
 export interface GetMediaOptions {
   shareToken?: string;
+  shareAlbumId?: string;
   signal?: AbortSignal;
 }
 
@@ -82,13 +84,13 @@ export const mediaApi = {
   },
 
   async getMedia(mediaId: string, options: GetMediaOptions = {}): Promise<MediaItemDto> {
-    const headers: HeadersInit | undefined = options.shareToken
-      ? { 'X-Share-Token': options.shareToken }
-      : undefined;
+    const headers: Record<string, string> = {};
+    if (options.shareToken) headers['X-Share-Token'] = options.shareToken;
+    if (options.shareAlbumId) headers['X-Share-Album-Id'] = options.shareAlbumId;
     const response = await httpClient.get<DataResponse<MediaItemDto>>(
       `/media-items/${encodeURIComponent(mediaId)}`,
       {
-        headers,
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
         auth: options.shareToken ? false : true,
         signal: options.signal,
       },
@@ -122,13 +124,13 @@ export const mediaApi = {
     const query: QueryParams | undefined = options.variant
       ? { variant: options.variant }
       : undefined;
-    const headers: HeadersInit | undefined = options.shareToken
-      ? { 'X-Share-Token': options.shareToken }
-      : undefined;
+    const headers: Record<string, string> = {};
+    if (options.shareToken) headers['X-Share-Token'] = options.shareToken;
+    if (options.shareAlbumId) headers['X-Share-Album-Id'] = options.shareAlbumId;
 
     return httpClient.fetchBlob(`/media-items/${encodeURIComponent(mediaId)}/content`, {
       query,
-      headers,
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
       auth: options.shareToken ? false : true,
       signal: options.signal,
     });

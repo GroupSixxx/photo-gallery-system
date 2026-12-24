@@ -17,6 +17,11 @@ function requireCallerId(req: Request): string {
   return userId;
 }
 
+function extractShareToken(req: Request): string | undefined {
+  const header = req.headers['x-share-token'];
+  return typeof header === 'string' && header.trim().length > 0 ? header.trim() : undefined;
+}
+
 /** HTTP adapters for comment endpoints; all domain logic stays in CommentService. */
 export const commentController = {
   async createComment(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -27,6 +32,7 @@ export const commentController = {
       const comment = await commentService.createComment({
         authorId,
         bearerToken,
+        shareToken: extractShareToken(req),
         targetType: body.targetType,
         targetId: body.targetId,
         parentId: body.parentId ?? null,
@@ -46,6 +52,7 @@ export const commentController = {
       const query = req.validatedQuery as ListCommentsQuery;
       const result = await commentService.listComments({
         bearerToken,
+        shareToken: extractShareToken(req),
         targetType: query.targetType,
         targetId: query.targetId,
         parentId: query.parentId,

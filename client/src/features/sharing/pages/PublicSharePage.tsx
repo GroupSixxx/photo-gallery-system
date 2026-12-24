@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Clock, FolderOpen, Link2Off, Maximize2 } from 'lucide-react';
+import { Clock, Images, Link2Off, Maximize2 } from 'lucide-react';
+import { albumsApi } from '@/features/albums';
 import { AuthMediaImage, MediaLightbox, mediaApi } from '@/features/media';
 import { ApiError } from '@/shared/api';
 import { formatBytes, formatDateTime } from '@/shared/lib/format';
 import { ROUTES } from '@/shared/lib/routes';
 import { getErrorMessage } from '@/shared/types/api';
 import {
-  Alert,
   Badge,
   Button,
   Card,
@@ -16,13 +16,18 @@ import {
   CardHeader,
   CardTitle,
   EmptyState,
+  ErrorState,
+  Pagination,
   Skeleton,
 } from '@/shared/ui';
 import { sharingApi, sharingQueryKeys } from '../api/sharingApi';
 
+const ALBUM_MEDIA_PAGE_SIZE = 24;
+
 export function PublicSharePage(): React.JSX.Element {
   const { token } = useParams<{ token: string }>();
-  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [albumPage, setAlbumPage] = useState(1);
 
   const resolveQuery = useQuery({
     queryKey: sharingQueryKeys.publicResolve(token ?? ''),
@@ -37,6 +42,25 @@ export function PublicSharePage(): React.JSX.Element {
     queryKey: ['media', 'public-share', resolved?.resourceId, token],
     queryFn: () => mediaApi.getMedia(resolved!.resourceId, { shareToken: token }),
     enabled: Boolean(resolved && resolved.resourceType === 'MEDIA' && token),
+    retry: false,
+  });
+
+  const albumDetailQuery = useQuery({
+    queryKey: ['albums', 'public-share', resolved?.resourceId, token],
+    queryFn: () => albumsApi.getAlbum(resolved!.resourceId, { shareToken: token }),
+    enabled: Boolean(resolved && resolved.resourceType === 'ALBUM' && token),
+    retry: false,
+  });
+
+  const albumMediaQuery = useQuery({
+    queryKey: ['albums', 'public-share-media', resolved?.resourceId, token, albumPage],
+    queryFn: () =>
+      albumsApi.listAlbumMedia(resolved!.resourceId, {
+        page: albumPage,
+        pageSize: ALBUM_MEDIA_PAGE_SIZE,
+        shareToken: token,
+      }),
+    enabled: Boolean(resolved && resolved.resourceType === 'ALBUM' && token),
     retry: false,
   });
 
@@ -87,8 +111,12 @@ export function PublicSharePage(): React.JSX.Element {
     );
   }
 
+  const albumMediaItems = albumMediaQuery.data?.data ?? [];
+  const albumTotalPages = albumMediaQuery.data?.meta.totalPages ?? 0;
+  const albumTitle = albumDetailQuery.data?.title ?? 'Shared album';
+
   return (
-    <div className="mx-auto max-w-4xl space-y-6 py-4">
+    <div className="mx-auto max-w-5xl space-y-6 py-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -103,12 +131,15 @@ export function PublicSharePage(): React.JSX.Element {
           <h1 className="text-xl font-semibold text-slate-900">
             {resolved.resourceType === 'MEDIA'
               ? mediaDetailQuery.data?.originalFilename ?? 'Shared photo'
-              : 'Shared album'}
+              : albumTitle}
           </h1>
+          {resolved.resourceType === 'ALBUM' && albumDetailQuery.data?.description ? (
+            <p className="text-sm text-slate-600">{albumDetailQuery.data.description}</p>
+          ) : null}
         </div>
 
         {resolved.resourceType === 'MEDIA' ? (
-          <Button variant="outline" size="sm" onClick={() => setLightboxOpen(true)}>
+          <Button variant="outline" size="sm" onClick={() => setLightboxIndex(0)}>
             <Maximize2 className="h-4 w-4" aria-hidden="true" />
             View fullscreen
           </Button>
@@ -120,7 +151,7 @@ export function PublicSharePage(): React.JSX.Element {
           <Card className="overflow-hidden">
             <button
               type="button"
-              onClick={() => setLightboxOpen(true)}
+              onClick={() => setLightboxIndex(0)}
               className="block w-full bg-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               aria-label="Open shared photo in fullscreen lightbox"
             >
@@ -179,32 +210,76 @@ export function PublicSharePage(): React.JSX.Element {
               },
             ]}
             shareToken={token}
-            currentIndex={lightboxOpen ? 0 : null}
-            onClose={() => setLightboxOpen(false)}
+            currentIndex={lightboxIndex}
+            onClose={() => setLightboxIndex(null)}
           />
         </>
+      ) : albumMediaQuery.isLoading || albumDetailQuery.isLoading ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <Skeleton key={index} className="aspect-[4/3] w-full rounded-xl" />
+          ))}
+        </div>
+      ) : albumMediaQuery.isError ? (
+        <ErrorState
+          title="Unable to load shared album"
+          message={getErrorMessage(
+            albumMediaQuery.error,
+            'This album could not be loaded with the share link.',
+          )}
+          onRetry={() => {
+            void albumDetailQuery.refetch();
+            void albumMediaQuery.refetch();
+          }}
+        />
+      ) : albumMediaItems.length === 0 ? (
+        <EmptyState
+          icon={<Images className="h-6 w-6" aria-hidden="true" />}
+          title="This shared album is empty"
+          description="The owner has not added any photos to this album yet."
+        />
       ) : (
-        <Card>
-          <CardContent className="space-y-4 py-8">
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
-                <FolderOpen className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div>
-                <p className="text-sm font-semibold text-slate-900">Valid album share link</p>
-                <p className="font-mono text-xs text-slate-500">
-                  Album ID: {resolved.resourceId}
-                </p>
-              </div>
-            </div>
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {albumMediaItems.map((item, index) => (
+              <button
+                key={item.mediaId}
+                type="button"
+                onClick={() => setLightboxIndex(index)}
+                className="group overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                aria-label={`Open photo ${index + 1} in lightbox`}
+              >
+                <AuthMediaImage
+                  mediaId={item.mediaId}
+                  alt={`${albumTitle} photo ${index + 1}`}
+                  variant="thumbnail"
+                  shareToken={token}
+                  shareAlbumId={resolved.resourceId}
+                  className="aspect-[4/3] w-full"
+                  imgClassName="transition-transform duration-200 group-hover:scale-105"
+                />
+              </button>
+            ))}
+          </div>
 
-            <Alert variant="info" title="Album preview requires backend support">
-              This share link is valid with <strong>{resolved.permission}</strong> access, but
-              anonymous public listing of album contents is not yet enabled on the Album Service
-              API. Sign in if you have direct access to this album.
-            </Alert>
-          </CardContent>
-        </Card>
+          <Pagination
+            page={albumPage}
+            totalPages={albumTotalPages}
+            onPageChange={setAlbumPage}
+          />
+
+          <MediaLightbox
+            items={albumMediaItems.map((item, idx) => ({
+              mediaId: item.mediaId,
+              title: `${albumTitle} — Photo ${idx + 1}`,
+            }))}
+            shareToken={token}
+            shareAlbumId={resolved.resourceId}
+            currentIndex={lightboxIndex}
+            onClose={() => setLightboxIndex(null)}
+            onNavigate={setLightboxIndex}
+          />
+        </>
       )}
     </div>
   );

@@ -27,6 +27,9 @@ const envSchema = z.object({
     .string()
     .min(32, 'INTERNAL_CALLBACK_TOKEN must be at least 32 characters'),
 
+  // Shared internal service-to-service token for /internal/v1/* calls to Sharing & Album services.
+  INTERNAL_SERVICE_TOKEN: z.string().min(32).optional(),
+
   // Optional internal REST base URLs (feature-flagged behind clean interfaces).
   ALBUM_SERVICE_URL: z.url().optional(),
   SHARING_SERVICE_URL: z.url().optional(),
@@ -73,6 +76,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (!normalizedEnv.SHARING_SERVICE_URL?.trim()) {
     delete normalizedEnv.SHARING_SERVICE_URL;
+  }
+  if (!normalizedEnv.INTERNAL_SERVICE_TOKEN?.trim()) {
+    delete normalizedEnv.INTERNAL_SERVICE_TOKEN;
   }
 
   const parsed = envSchema.safeParse(normalizedEnv);

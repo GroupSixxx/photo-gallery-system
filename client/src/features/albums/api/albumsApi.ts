@@ -36,6 +36,11 @@ export interface ListAlbumsParams {
 export interface ListAlbumMediaParams {
   page?: number;
   pageSize?: number;
+  shareToken?: string;
+}
+
+export interface GetAlbumOptions {
+  shareToken?: string;
 }
 
 export interface AlbumListResponse {
@@ -89,9 +94,16 @@ export const albumsApi = {
     return response.data;
   },
 
-  async getAlbum(albumId: string): Promise<AlbumDto> {
+  async getAlbum(albumId: string, options: GetAlbumOptions = {}): Promise<AlbumDto> {
+    const headers: HeadersInit | undefined = options.shareToken
+      ? { 'X-Share-Token': options.shareToken }
+      : undefined;
     const response = await httpClient.get<DataResponse<AlbumDto>>(
       `/albums/${encodeURIComponent(albumId)}`,
+      {
+        headers,
+        auth: options.shareToken ? false : true,
+      },
     );
     return response.data;
   },
@@ -116,9 +128,16 @@ export const albumsApi = {
       page: params.page,
       pageSize: params.pageSize,
     };
+    const headers: HeadersInit | undefined = params.shareToken
+      ? { 'X-Share-Token': params.shareToken }
+      : undefined;
     return httpClient.get<AlbumMediaListResponse>(
       `/albums/${encodeURIComponent(albumId)}/media`,
-      { query },
+      {
+        query,
+        headers,
+        auth: params.shareToken ? false : true,
+      },
     );
   },
 
