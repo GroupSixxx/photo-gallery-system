@@ -17,6 +17,7 @@ export interface ValidateTargetInput {
   targetId: string;
   bearerToken: string;
   shareToken?: string;
+  shareAlbumId?: string;
   requestId?: string;
 }
 
@@ -163,6 +164,7 @@ export class TargetServiceClient implements TargetValidationClient {
             Authorization: `Bearer ${input.bearerToken}`,
             Accept: 'application/json',
             ...(input.shareToken ? { 'X-Share-Token': input.shareToken } : {}),
+            ...(input.shareAlbumId ? { 'X-Share-Album-Id': input.shareAlbumId } : {}),
             ...(input.requestId ? { 'X-Request-Id': input.requestId } : {}),
           },
           signal: controller.signal,

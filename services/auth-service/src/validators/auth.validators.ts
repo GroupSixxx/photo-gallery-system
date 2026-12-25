@@ -74,6 +74,13 @@ export const resetPasswordBodySchema = z
   })
   .strict();
 
+/** Internal-only email lookup used by Sharing Service to resolve share recipients. */
+export const lookupUserByEmailBodySchema = z
+  .object({
+    email: emailSchema,
+  })
+  .strict();
+
 export type RegisterBody = z.infer<typeof registerBodySchema>;
 export type LoginBody = z.infer<typeof loginBodySchema>;
 export type RefreshBody = z.infer<typeof refreshBodySchema>;
@@ -81,3 +88,4 @@ export type VerifyEmailBody = z.infer<typeof verifyEmailBodySchema>;
 export type ResendVerificationBody = z.infer<typeof resendVerificationBodySchema>;
 export type ForgotPasswordBody = z.infer<typeof forgotPasswordBodySchema>;
 export type ResetPasswordBody = z.infer<typeof resetPasswordBodySchema>;
+export type LookupUserByEmailBody = z.infer<typeof lookupUserByEmailBodySchema>;

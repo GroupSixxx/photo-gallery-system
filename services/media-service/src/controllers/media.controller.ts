@@ -6,6 +6,7 @@ import {
   listMediaQuerySchema,
   mediaIdParamsSchema,
   processingResultSchema,
+  updateMediaBodySchema,
   uploadBodySchema,
 } from '../validators/media.validators';
 
@@ -176,6 +177,44 @@ export async function getMediaContentController(
       }
     });
     content.stream.stream.pipe(res);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateMediaController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const auth = req.auth;
+    if (!auth) {
+      throw Errors.unauthenticated();
+    }
+
+    const parsedParams = mediaIdParamsSchema.safeParse(req.params);
+    if (!parsedParams.success) {
+      throw Errors.validation(parsedParams.error.issues);
+    }
+
+    const parsedBody = updateMediaBodySchema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      throw Errors.validation(parsedBody.error.issues);
+    }
+
+    const bearer = extractBearerToken(req);
+    const data = await mediaService.updateMediaMetadata({
+      mediaId: parsedParams.data.mediaId,
+      callerId: auth.sub,
+      bearerToken: bearer || undefined,
+      shareToken: extractShareToken(req),
+      shareAlbumId: extractShareAlbumId(req),
+      requestId: req.requestId,
+      originalFilename: parsedBody.data.originalFilename,
+    });
+
+    res.status(200).json({ data });
   } catch (error) {
     next(error);
   }

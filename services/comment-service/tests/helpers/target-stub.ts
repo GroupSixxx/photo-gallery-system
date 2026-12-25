@@ -18,6 +18,8 @@ export interface CapturedTargetRequest {
   path: string;
   authorization: string | undefined;
   requestId: string | undefined;
+  shareToken: string | undefined;
+  shareAlbumId: string | undefined;
 }
 
 export class TargetServicesStub {
@@ -87,6 +89,8 @@ export class TargetServicesStub {
       path,
       authorization: headerValue('authorization'),
       requestId: headerValue('x-request-id'),
+      shareToken: headerValue('x-share-token'),
+      shareAlbumId: headerValue('x-share-album-id'),
     });
 
     const albumMatch = path.match(/^\/api\/v1\/albums\/([^/?]+)$/);

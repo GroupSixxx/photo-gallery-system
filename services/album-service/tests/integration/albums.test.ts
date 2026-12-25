@@ -34,14 +34,41 @@ describe('Album REST API (integration)', () => {
   useIntegrationLifecycle();
 
   let stub: MediaStub;
+  let sharingStub: MediaStub;
   let originalMediaUrl: string;
+  let originalSharingUrl: string | undefined;
   let mediaOverrides: Map<string, StubMediaOverride>;
+  let sharingPermissions: Map<string, 'VIEW' | 'COMMENT' | 'EDIT'>;
   const ownerToken = signTestAccessToken({ sub: TEST_USER_ID });
   const otherToken = signTestAccessToken({ sub: TEST_OTHER_USER_ID });
   const ownerAuth = bearer(ownerToken);
   const otherAuth = bearer(otherToken);
+  const permissionRank = { VIEW: 1, COMMENT: 2, EDIT: 3 } as const;
 
   beforeAll(async () => {
+    sharingStub = await startMediaStub(async (recorded, res) => {
+      if (recorded.method !== 'POST' || recorded.url !== '/api/v1/sharing/access-checks') {
+        writeJson(res, 404, { error: { code: 'NOT_FOUND', message: 'Route not found.' } });
+        return;
+      }
+      const body = JSON.parse(recorded.body || '{}') as {
+        resourceType?: string;
+        resourceId?: string;
+        requiredPermission?: keyof typeof permissionRank;
+      };
+      const granted =
+        body.resourceType === 'ALBUM' && body.resourceId
+          ? sharingPermissions.get(body.resourceId)
+          : undefined;
+      const required = body.requiredPermission ?? 'VIEW';
+      const allowed = Boolean(granted && permissionRank[granted] >= permissionRank[required]);
+      writeJson(res, 200, {
+        data: { allowed, effectivePermission: allowed ? granted : null },
+      });
+    });
+    originalSharingUrl = config.SHARING_SERVICE_URL;
+    config.SHARING_SERVICE_URL = sharingStub.url;
+
     stub = await startMediaStub(async (recorded, res) => {
       const match = /^\/api\/v1\/media-items\/([^/?]+)$/.exec(recorded.url);
       if (!match) {
@@ -78,12 +105,16 @@ describe('Album REST API (integration)', () => {
 
   afterAll(async () => {
     config.MEDIA_SERVICE_URL = originalMediaUrl;
+    config.SHARING_SERVICE_URL = originalSharingUrl;
     await stub.close();
+    await sharingStub.close();
   });
 
   beforeEach(() => {
     mediaOverrides = new Map();
+    sharingPermissions = new Map();
     stub.requests.length = 0;
+    sharingStub.requests.length = 0;
   });
 
   afterEach(() => {
@@ -308,6 +339,7 @@ describe('Album REST API (integration)', () => {
       description: 'Photos from the coast',
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
+      effectivePermission: 'EDIT',
     });
 
     const otherRead = await request(app)
@@ -531,6 +563,58 @@ describe('Album REST API (integration)', () => {
     const missingAlbum = await addMedia(randomUUID(), readyMedia);
     expect(missingAlbum.status).toBe(404);
     expect(stub.requests).toHaveLength(requestCountBefore);
+  });
+
+  it('allows shared EDIT recipients to add their own media and rejects COMMENT/VIEW recipients', async () => {
+    const album = await createAlbum();
+    const sharedMedia = randomUUID();
+    const deniedMedia = randomUUID();
+    mediaOverrides.set(sharedMedia, { ownerId: TEST_OTHER_USER_ID });
+    mediaOverrides.set(deniedMedia, { ownerId: TEST_OTHER_USER_ID });
+
+    sharingPermissions.set(album.albumId, 'EDIT');
+    const added = await addMedia(album.albumId, sharedMedia, otherAuth);
+    expect(added.status).toBe(201);
+    expect(added.body.data).toMatchObject({
+      albumId: album.albumId,
+      mediaId: sharedMedia,
+      position: 0,
+    });
+    expect(sharingStub.requests[0]).toMatchObject({
+      method: 'POST',
+      url: '/api/v1/sharing/access-checks',
+      headers: { authorization: `Bearer ${otherToken}` },
+    });
+    expect(JSON.parse(sharingStub.requests[0]!.body)).toMatchObject({
+      resourceType: 'ALBUM',
+      resourceId: album.albumId,
+      requiredPermission: 'EDIT',
+    });
+    expect(stub.requests).toHaveLength(1);
+    expect(stub.requests[0]).toMatchObject({
+      method: 'GET',
+      url: `/api/v1/media-items/${sharedMedia}`,
+      headers: { authorization: `Bearer ${otherToken}` },
+    });
+
+    for (const permission of ['COMMENT', 'VIEW'] as const) {
+      sharingPermissions.set(album.albumId, permission);
+      const requestCountBefore = stub.requests.length;
+      const denied = await addMedia(album.albumId, deniedMedia, otherAuth);
+      expect(denied.status).toBe(403);
+      expect(denied.body.error.code).toBe('FORBIDDEN');
+      expect(stub.requests).toHaveLength(requestCountBefore);
+    }
+
+    // Shared EDIT recipients still cannot attach media they do not own.
+    const foreignMedia = randomUUID();
+    mediaOverrides.set(foreignMedia, { ownerId: TEST_USER_ID });
+    sharingPermissions.set(album.albumId, 'EDIT');
+    const foreign = await addMedia(album.albumId, foreignMedia, otherAuth);
+    expect(foreign.status).toBe(403);
+    expect(foreign.body.error.code).toBe('FORBIDDEN');
+
+    expect(await prisma.albumMedia.count({ where: { albumId: album.albumId } })).toBe(1);
   });
 
   it('removes membership, compacts positions and emits album.media_removed', async () => {

@@ -3,6 +3,7 @@ import type { DataResponse } from '@/shared/types/api';
 
 export type MediaStatus = 'PENDING' | 'PROCESSING' | 'READY' | 'FAILED';
 export type MediaVariantName = 'thumbnail' | 'display';
+export type MediaPermission = 'VIEW' | 'COMMENT' | 'EDIT';
 
 export interface MediaVariantDto {
   variant: MediaVariantName | string;
@@ -27,6 +28,7 @@ export interface MediaItemDto {
   processedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  effectivePermission?: MediaPermission;
 }
 
 export interface ListMediaParams {
@@ -63,6 +65,15 @@ export interface GetMediaOptions {
   shareToken?: string;
   shareAlbumId?: string;
   signal?: AbortSignal;
+}
+
+export interface UpdateMediaInput {
+  originalFilename: string;
+}
+
+export interface UpdateMediaOptions {
+  shareToken?: string;
+  shareAlbumId?: string;
 }
 
 export const ALLOWED_IMAGE_MIME_TYPES = [
@@ -116,6 +127,24 @@ export const mediaApi = {
     return response.data;
   },
 
+  async updateMedia(
+    mediaId: string,
+    input: UpdateMediaInput,
+    options: UpdateMediaOptions = {},
+  ): Promise<MediaItemDto> {
+    const headers: Record<string, string> = {};
+    if (options.shareToken) headers['X-Share-Token'] = options.shareToken;
+    if (options.shareAlbumId) headers['X-Share-Album-Id'] = options.shareAlbumId;
+    const response = await httpClient.patch<DataResponse<MediaItemDto>>(
+      `/media-items/${encodeURIComponent(mediaId)}`,
+      {
+        body: input,
+        headers: Object.keys(headers).length > 0 ? headers : undefined,
+      },
+    );
+    return response.data;
+  },
+
   deleteMedia(mediaId: string): Promise<void> {
     return httpClient.delete<void>(`/media-items/${encodeURIComponent(mediaId)}`);
   },
@@ -142,8 +171,8 @@ export const mediaQueryKeys = {
   lists: () => ['media', 'list'] as const,
   list: (params: { page: number; limit: number; status?: MediaStatus }) =>
     ['media', 'list', params] as const,
-  detail: (mediaId: string, shareToken?: string) =>
-    ['media', 'detail', mediaId, shareToken ?? null] as const,
+  detail: (mediaId: string, shareToken?: string, shareAlbumId?: string) =>
+    ['media', 'detail', mediaId, shareToken ?? null, shareAlbumId ?? null] as const,
 };
 
 export function validateUploadFile(file: File): string | null {

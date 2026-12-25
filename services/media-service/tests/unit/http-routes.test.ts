@@ -64,6 +64,22 @@ describe('HTTP routes & security middleware', () => {
     expect(res.body.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
   });
 
+
+  it('requires authentication and a valid body for PATCH media metadata edits', async () => {
+    const id = randomUUID();
+    const unauthenticated = await request(app)
+      .patch(`/api/v1/media-items/${id}`)
+      .send({ originalFilename: 'renamed.png' });
+    expect(unauthenticated.status).toBe(401);
+
+    const invalid = await request(app)
+      .patch(`/api/v1/media-items/${id}`)
+      .set('Authorization', `Bearer ${signTestJwt()}`)
+      .send({ originalFilename: '' });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('returns standard JSON 404 for unknown routes', async () => {
     const res = await request(app).get('/does-not-exist');
     expect(res.status).toBe(404);

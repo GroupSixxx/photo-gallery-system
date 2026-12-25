@@ -1,37 +1,59 @@
 import { config } from '../config';
 
-export interface SharingAccessClient {
-  canViewMedia(input: {
-    mediaId: string;
-    actorUserId?: string | null;
-    bearerToken?: string;
-    shareToken?: string;
-    requestId?: string;
-  }): Promise<boolean>;
-  canViewAlbum(input: {
-    albumId: string;
-    actorUserId?: string | null;
-    bearerToken?: string;
-    shareToken?: string;
-    requestId?: string;
-  }): Promise<boolean>;
+export type MediaSharePermission = 'VIEW' | 'COMMENT' | 'EDIT';
+
+export interface MediaSharingAccessResult {
+  allowed: boolean;
+  effectivePermission: MediaSharePermission | null;
 }
 
-async function checkViewAccess(input: {
-  resourceType: 'MEDIA' | 'ALBUM';
-  resourceId: string;
+export interface MediaSharingAccessCheckInput {
+  mediaId: string;
+  requiredPermission?: MediaSharePermission;
   actorUserId?: string | null;
   bearerToken?: string;
   shareToken?: string;
   requestId?: string;
-}): Promise<boolean> {
+}
+
+export interface AlbumSharingAccessCheckInput {
+  albumId: string;
+  requiredPermission?: MediaSharePermission;
+  actorUserId?: string | null;
+  bearerToken?: string;
+  shareToken?: string;
+  requestId?: string;
+}
+
+export interface SharingAccessClient {
+  checkMediaAccess?(input: MediaSharingAccessCheckInput): Promise<MediaSharingAccessResult>;
+  checkAlbumAccess?(input: AlbumSharingAccessCheckInput): Promise<MediaSharingAccessResult>;
+  canViewMedia?(input: Omit<MediaSharingAccessCheckInput, 'requiredPermission'>): Promise<boolean>;
+  canViewAlbum?(input: Omit<AlbumSharingAccessCheckInput, 'requiredPermission'>): Promise<boolean>;
+}
+
+const DENIED: MediaSharingAccessResult = { allowed: false, effectivePermission: null };
+
+function parsePermission(value: unknown): MediaSharePermission | null {
+  return value === 'VIEW' || value === 'COMMENT' || value === 'EDIT' ? value : null;
+}
+
+async function checkShareAccess(input: {
+  resourceType: 'MEDIA' | 'ALBUM';
+  resourceId: string;
+  requiredPermission: MediaSharePermission;
+  actorUserId?: string | null;
+  bearerToken?: string;
+  shareToken?: string;
+  requestId?: string;
+}): Promise<MediaSharingAccessResult> {
   if (!config.SHARING_SERVICE_URL) {
-    return false;
+    return DENIED;
   }
 
   const useInternal = !input.bearerToken;
   if (useInternal && (!input.shareToken || !config.INTERNAL_SERVICE_TOKEN)) {
-    return false;
+    return DENIED;
   }
 
   const endpointPath = useInternal
@@ -55,7 +77,7 @@ async function checkViewAccess(input: {
       body: JSON.stringify({
         resourceType: input.resourceType,
         resourceId: input.resourceId,
-        requiredPermission: 'VIEW',
+        requiredPermission: input.requiredPermission,
         ...(input.shareToken ? { shareToken: input.shareToken } : {}),
         ...(useInternal ? { actorUserId: input.actorUserId ?? null } : {}),
       }),
@@ -63,13 +85,19 @@ async function checkViewAccess(input: {
     });
 
     if (!response.ok) {
-      return false;
+      return DENIED;
     }
 
-    const body = (await response.json()) as { data?: { allowed?: unknown } };
-    return body.data?.allowed === true;
+    const body = (await response.json()) as {
+      data?: { allowed?: unknown; effectivePermission?: unknown };
+    };
+    const allowed = body.data?.allowed === true;
+    return {
+      allowed,
+      effectivePermission: allowed ? parsePermission(body.data?.effectivePermission) : null,
+    };
   } catch {
-    return false;
+    return DENIED;
   } finally {
     clearTimeout(timer);
   }
@@ -79,16 +107,17 @@ async function checkViewAccess(input: {
  * Fail-closed client for Sharing Service access checks (D-07 / D-16).
  *
  * - Authenticated user-context calls forward the Bearer JWT to
- *   `POST /api/v1/sharing/access-checks` with `requiredPermission: 'VIEW'`.
+ *   `POST /api/v1/sharing/access-checks`.
  * - Anonymous public share-token calls use `POST /internal/v1/sharing/access-checks`
  *   authenticated with `INTERNAL_SERVICE_TOKEN`.
  * - Until `SHARING_SERVICE_URL` is configured, non-owners and anonymous callers are denied.
  */
 export const sharingAccessClient: SharingAccessClient = {
-  canViewMedia({ mediaId, actorUserId, bearerToken, shareToken, requestId }) {
-    return checkViewAccess({
+  checkMediaAccess({ mediaId, requiredPermission = 'VIEW', actorUserId, bearerToken, shareToken, requestId }) {
+    return checkShareAccess({
       resourceType: 'MEDIA',
       resourceId: mediaId,
+      requiredPermission,
       actorUserId,
       bearerToken,
       shareToken,
@@ -96,14 +125,25 @@ export const sharingAccessClient: SharingAccessClient = {
     });
   },
 
-  canViewAlbum({ albumId, actorUserId, bearerToken, shareToken, requestId }) {
-    return checkViewAccess({
+  checkAlbumAccess({ albumId, requiredPermission = 'VIEW', actorUserId, bearerToken, shareToken, requestId }) {
+    return checkShareAccess({
       resourceType: 'ALBUM',
       resourceId: albumId,
+      requiredPermission,
       actorUserId,
       bearerToken,
       shareToken,
       requestId,
     });
+  },
+
+  async canViewMedia(input) {
+    const result = await this.checkMediaAccess?.({ ...input, requiredPermission: 'VIEW' });
+    return result?.allowed === true;
+  },
+
+  async canViewAlbum(input) {
+    const result = await this.checkAlbumAccess?.({ ...input, requiredPermission: 'VIEW' });
+    return result?.allowed === true;
   },
 };

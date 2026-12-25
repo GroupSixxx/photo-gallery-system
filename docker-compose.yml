@@ -313,6 +313,7 @@ services:
       EMAIL_FROM: ${EMAIL_FROM:?EMAIL_FROM must be set in .env}
       APP_BASE_URL: ${APP_BASE_URL:?APP_BASE_URL must be set in .env}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN must be set in .env}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
@@ -741,6 +742,7 @@ services:
       RABBITMQ_EXCHANGE: sharing.events
       ALBUM_SERVICE_URL: http://album-service:4003
       MEDIA_SERVICE_URL: http://media-service:4004
+      AUTH_SERVICE_URL: http://auth-service:4001
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-900000}
       RATE_LIMIT_READ_MAX: ${RATE_LIMIT_READ_MAX:-120}

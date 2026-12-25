@@ -424,13 +424,14 @@ export class AlbumService {
     bearerToken: string;
     requestId?: string;
     context?: EventContext;
+    access?: AlbumReadAccessContext;
   }): Promise<AlbumMediaDto> {
-    // Fail fast on album existence/ownership before making an outbound call.
+    // Fail fast on album existence/edit permission before making an outbound call.
     const visibleAlbum = await this.albums.findActiveById(input.albumId);
     if (!visibleAlbum) {
       throw Errors.notFound('Album not found.');
     }
-    assertOwner(visibleAlbum, input.callerId);
+    await this.assertCanEditAlbum(visibleAlbum, input.callerId, input.access);
 
     const media = await this.mediaClient.getMediaItem({
       mediaId: input.mediaId,
@@ -464,7 +465,7 @@ export class AlbumService {
             );
           }
 
-          await this.lockOwnedAlbum(input.albumId, input.callerId, tx);
+          await this.lockActiveAlbum(input.albumId, tx);
 
           const existing = await this.albumMedia.findByAlbumAndMedia(
             input.albumId,

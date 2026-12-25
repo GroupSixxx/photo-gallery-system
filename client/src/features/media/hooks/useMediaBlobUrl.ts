@@ -14,6 +14,7 @@ export interface UseMediaBlobUrlResult {
   objectUrl: string | null;
   isLoading: boolean;
   error: unknown;
+  retry: () => void;
 }
 
 /**
@@ -38,6 +39,8 @@ export function useMediaBlobUrl({
     isLoading: enabled && Boolean(mediaId),
     error: null,
   });
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt((previous) => previous + 1);
 
   const requestKey = `${mediaId}|${variant ?? 'original'}|${shareToken ?? ''}|${shareAlbumId ?? ''}|${enabled}`;
 
@@ -120,19 +123,20 @@ export function useMediaBlobUrl({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [enabled, mediaId, requestKey, shareAlbumId, shareToken, variant]);
+  }, [enabled, mediaId, requestKey, shareAlbumId, shareToken, variant, attempt]);
 
   if (!enabled || !mediaId) {
-    return { objectUrl: null, isLoading: false, error: null };
+    return { objectUrl: null, isLoading: false, error: null, retry };
   }
 
   if (state.key !== requestKey) {
-    return { objectUrl: null, isLoading: true, error: null };
+    return { objectUrl: null, isLoading: true, error: null, retry };
   }
 
   return {
     objectUrl: state.objectUrl,
     isLoading: state.isLoading,
     error: state.error,
+    retry,
   };
 }

@@ -47,6 +47,7 @@ model Share {
   resourceId      String            @map("resource_id") @db.Uuid
   ownerId         String            @map("owner_id") @db.Uuid
   recipientUserId String?           @map("recipient_user_id") @db.Uuid
+  recipientEmail  String?           @map("recipient_email") @db.VarChar(254)
   permission      SharePermission
   isPublic        Boolean           @default(false) @map("is_public")
   tokenHash       String?           @unique(map: "uq_shares_token_hash") @map("token_hash") @db.VarChar(64)

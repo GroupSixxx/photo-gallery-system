@@ -1,9 +1,12 @@
 import type { Request, Response } from 'express';
+import { userRepository } from '../repositories/user.repository';
 import { authService, type ClientContext } from '../services/auth.service';
-import { Errors } from '../utils/errors';
+import { normalizeEmail } from '../utils/email';
+import { AppError, Errors } from '../utils/errors';
 import type {
   ForgotPasswordBody,
   LoginBody,
+  LookupUserByEmailBody,
   RefreshBody,
   RegisterBody,
   ResendVerificationBody,
@@ -110,5 +113,22 @@ export const authController = {
     const auth = requireAuth(req);
     const result = await authService.me(auth.userId);
     res.status(200).json(result);
+  },
+};
+
+/** Internal-only endpoint used by Sharing Service; never exposed publicly. */
+export const internalAuthController = {
+  async lookupUserByEmail(req: Request, res: Response): Promise<void> {
+    const body = req.body as LookupUserByEmailBody;
+    const user = await userRepository.findByEmail(normalizeEmail(body.email));
+    if (!user) {
+      throw new AppError(404, 'NOT_FOUND', 'No user was found with that email address.');
+    }
+    res.status(200).json({
+      data: {
+        userId: user.id,
+        email: user.email,
+      },
+    });
   },
 };

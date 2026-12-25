@@ -31,13 +31,14 @@ export function useMediaList(params: {
 
 export function useMediaDetail(
   mediaId: string | undefined,
-  options: { shareToken?: string; enabled?: boolean } = {},
+  options: { shareToken?: string; shareAlbumId?: string; enabled?: boolean } = {},
 ) {
   return useQuery({
-    queryKey: mediaQueryKeys.detail(mediaId ?? '', options.shareToken),
+    queryKey: mediaQueryKeys.detail(mediaId ?? '', options.shareToken, options.shareAlbumId),
     queryFn: () =>
       mediaApi.getMedia(mediaId!, {
         shareToken: options.shareToken,
+        shareAlbumId: options.shareAlbumId,
       }),
     enabled: Boolean(mediaId) && (options.enabled ?? true),
     refetchInterval: (query) => {
@@ -59,6 +60,31 @@ export function useDeleteMedia() {
       void queryClient.invalidateQueries({ queryKey: mediaQueryKeys.lists() });
       void queryClient.invalidateQueries({ queryKey: ['albums'] });
       void queryClient.invalidateQueries({ queryKey: ['reporting'] });
+    },
+  });
+}
+
+export function useUpdateMedia() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: {
+      mediaId: string;
+      originalFilename: string;
+      shareToken?: string;
+      shareAlbumId?: string;
+    }) =>
+      mediaApi.updateMedia(
+        input.mediaId,
+        { originalFilename: input.originalFilename },
+        { shareToken: input.shareToken, shareAlbumId: input.shareAlbumId },
+      ),
+    onSuccess: (_result, input) => {
+      void queryClient.invalidateQueries({
+        queryKey: mediaQueryKeys.detail(input.mediaId),
+      });
+      void queryClient.invalidateQueries({ queryKey: mediaQueryKeys.lists() });
+      void queryClient.invalidateQueries({ queryKey: ['albums'] });
     },
   });
 }

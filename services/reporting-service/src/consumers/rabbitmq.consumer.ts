@@ -180,7 +180,7 @@ export class ReportingConsumer {
     });
   }
 
-  private scheduleReconnect(): void {
+  scheduleReconnect(): void {
     if (this.stopping || this.reconnectTimer) {
       return;
     }

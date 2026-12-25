@@ -60,6 +60,10 @@ export interface MediaRepository {
   createWithOutbox(input: CreateMediaWithOutboxInput): Promise<MediaItemWithVariants>;
   findActiveById(mediaId: string): Promise<MediaItemWithVariants | null>;
   findByIdIncludingDeleted(mediaId: string): Promise<MediaItemWithVariants | null>;
+  updateOriginalFilename(
+    mediaId: string,
+    originalFilename: string,
+  ): Promise<MediaItemWithVariants | null>;
   listActiveByOwner(input: {
     ownerId: string;
     status?: MediaStatus;
@@ -154,6 +158,23 @@ export const mediaRepository: MediaRepository = {
   async findByIdIncludingDeleted(mediaId: string): Promise<MediaItemWithVariants | null> {
     return prisma.mediaItem.findUnique({
       where: { id: mediaId },
+      include: { variants: true },
+    });
+  },
+
+  async updateOriginalFilename(
+    mediaId: string,
+    originalFilename: string,
+  ): Promise<MediaItemWithVariants | null> {
+    const existing = await prisma.mediaItem.findFirst({
+      where: { id: mediaId, deletedAt: null },
+    });
+    if (!existing) {
+      return null;
+    }
+    return prisma.mediaItem.update({
+      where: { id: mediaId },
+      data: { originalFilename },
       include: { variants: true },
     });
   },

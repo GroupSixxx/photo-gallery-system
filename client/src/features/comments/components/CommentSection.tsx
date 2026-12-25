@@ -34,6 +34,8 @@ export interface CommentSectionProps {
   targetId: string;
   readOnly?: boolean;
   title?: string;
+  shareToken?: string;
+  shareAlbumId?: string;
 }
 
 const PAGE_SIZE = 10;
@@ -43,6 +45,8 @@ export function CommentSection({
   targetId,
   readOnly = false,
   title = 'Comments',
+  shareToken,
+  shareAlbumId,
 }: CommentSectionProps): React.JSX.Element {
   const { isAuthenticated } = useAuth();
   const { toast } = useToast();
@@ -62,6 +66,8 @@ export function CommentSection({
     pageSize: PAGE_SIZE,
     sortBy: 'createdAt' as const,
     sortOrder: 'desc' as const,
+    ...(shareToken ? { shareToken } : {}),
+    ...(shareAlbumId ? { shareAlbumId } : {}),
   };
 
   const commentsQuery = useQuery({
@@ -72,7 +78,7 @@ export function CommentSection({
 
   const createMutation = useMutation({
     mutationFn: (content: string) =>
-      commentsApi.create({ targetType, targetId, content }),
+      commentsApi.create({ targetType, targetId, content, shareToken, shareAlbumId }),
     onSuccess: () => {
       form.reset({ content: '' });
       setPage(1);
@@ -177,6 +183,8 @@ export function CommentSection({
                   targetType={targetType}
                   targetId={targetId}
                   readOnly={readOnly}
+                  shareToken={shareToken}
+                  shareAlbumId={shareAlbumId}
                 />
               ))}
             </ul>

@@ -8,6 +8,7 @@ import type { AlbumMediaDto } from '../api/albumsApi';
 export interface AlbumMediaGridProps {
   items: AlbumMediaDto[];
   canEdit: boolean;
+  shareAlbumId?: string;
   reordering?: boolean;
   removingMediaId?: string | null;
   onPreview: (index: number) => void;
@@ -18,6 +19,7 @@ export interface AlbumMediaGridProps {
 export function AlbumMediaGrid({
   items,
   canEdit,
+  shareAlbumId,
   reordering = false,
   removingMediaId = null,
   onPreview,
@@ -46,12 +48,17 @@ export function AlbumMediaGrid({
                 mediaId={item.mediaId}
                 alt={`Album photo ${index + 1}`}
                 variant="thumbnail"
+                shareAlbumId={shareAlbumId}
               />
             </button>
 
             <div className="flex items-center justify-between gap-2 px-3 py-2">
               <Link
-                to={ROUTES.mediaDetails(item.mediaId)}
+                to={
+                  shareAlbumId
+                    ? `${ROUTES.mediaDetails(item.mediaId)}?albumId=${encodeURIComponent(shareAlbumId)}`
+                    : ROUTES.mediaDetails(item.mediaId)
+                }
                 className="truncate text-xs font-medium text-slate-700 hover:text-brand-700 hover:underline"
               >
                 #{index + 1} · View details

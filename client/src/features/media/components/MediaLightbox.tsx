@@ -136,6 +136,7 @@ export function MediaLightbox({
           onClick={toggleZoom}
         >
           <AuthMediaImage
+            allowRetry
             mediaId={activeItem.mediaId}
             alt={activeItem.title}
             variant="display"

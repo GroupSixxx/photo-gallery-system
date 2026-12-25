@@ -14,6 +14,7 @@ export interface CreateShareInput {
   resourceId: string;
   ownerId: string;
   recipientUserId: string | null;
+  recipientEmail: string | null;
   permission: SharePermission;
   isPublic: boolean;
   tokenHash: string | null;
@@ -96,6 +97,7 @@ export const shareRepository = {
         resourceId: input.resourceId,
         ownerId: input.ownerId,
         recipientUserId: input.recipientUserId,
+        recipientEmail: input.recipientEmail,
         permission: input.permission,
         isPublic: input.isPublic,
         tokenHash: input.tokenHash,
@@ -118,6 +120,7 @@ export const shareRepository = {
         resource_id AS "resourceId",
         owner_id AS "ownerId",
         recipient_user_id AS "recipientUserId",
+        recipient_email AS "recipientEmail",
         permission,
         is_public AS "isPublic",
         token_hash AS "tokenHash",

@@ -1,27 +1,27 @@
 import { z } from 'zod';
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const shareFormSchema = z
   .object({
     mode: z.enum(['user', 'public']),
-    recipientUserId: z.string().trim(),
+    recipientEmail: z.string().trim(),
     permission: z.enum(['VIEW', 'COMMENT', 'EDIT']),
     expiresAt: z.string().trim(),
   })
   .superRefine((values, ctx) => {
     if (values.mode === 'user') {
-      if (!values.recipientUserId) {
+      if (!values.recipientEmail) {
         ctx.addIssue({
           code: 'custom',
-          path: ['recipientUserId'],
-          message: 'Recipient user ID is required for user shares.',
+          path: ['recipientEmail'],
+          message: 'Recipient email is required for user shares.',
         });
-      } else if (!UUID_REGEX.test(values.recipientUserId)) {
+      } else if (!EMAIL_REGEX.test(values.recipientEmail)) {
         ctx.addIssue({
           code: 'custom',
-          path: ['recipientUserId'],
-          message: 'Recipient user ID must be a valid UUID.',
+          path: ['recipientEmail'],
+          message: 'Recipient email must be a valid email address.',
         });
       }
     }

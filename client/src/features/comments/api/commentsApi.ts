@@ -25,6 +25,8 @@ export interface ListCommentsParams {
   pageSize?: number;
   sortBy?: CommentSortBy;
   sortOrder?: SortOrder;
+  shareToken?: string;
+  shareAlbumId?: string;
 }
 
 export interface CommentListResponse {
@@ -42,11 +44,20 @@ export interface CreateCommentInput {
   targetId: string;
   content: string;
   parentId?: string | null;
+  shareToken?: string;
+  shareAlbumId?: string;
 }
 
 export interface PublicAuthorProfile {
   userId: string;
   displayName: string | null;
+}
+
+function shareContextHeaders(shareToken?: string, shareAlbumId?: string): HeadersInit | undefined {
+  const headers: Record<string, string> = {};
+  if (shareToken) headers['X-Share-Token'] = shareToken;
+  if (shareAlbumId) headers['X-Share-Album-Id'] = shareAlbumId;
+  return Object.keys(headers).length > 0 ? headers : undefined;
 }
 
 export const commentsApi = {
@@ -62,7 +73,10 @@ export const commentsApi = {
       sortBy: params.sortBy,
       sortOrder: params.sortOrder,
     };
-    return httpClient.get<CommentListResponse>('/comments', { query });
+    return httpClient.get<CommentListResponse>('/comments', {
+      query,
+      headers: shareContextHeaders(params.shareToken, params.shareAlbumId),
+    });
   },
 
   async create(input: CreateCommentInput): Promise<CommentDto> {
@@ -76,20 +90,31 @@ export const commentsApi = {
     }
     const response = await httpClient.post<DataResponse<CommentDto>>('/comments', {
       body: payload,
+      headers: shareContextHeaders(input.shareToken, input.shareAlbumId),
     });
     return response.data;
   },
 
-  async update(commentId: string, content: string): Promise<CommentDto> {
+  async update(
+    commentId: string,
+    content: string,
+    shareToken?: string,
+    shareAlbumId?: string,
+  ): Promise<CommentDto> {
     const response = await httpClient.patch<DataResponse<CommentDto>>(
       `/comments/${encodeURIComponent(commentId)}`,
-      { body: { content } },
+      {
+        body: { content },
+        headers: shareContextHeaders(shareToken, shareAlbumId),
+      },
     );
     return response.data;
   },
 
-  remove(commentId: string): Promise<void> {
-    return httpClient.delete<void>(`/comments/${encodeURIComponent(commentId)}`);
+  remove(commentId: string, shareToken?: string, shareAlbumId?: string): Promise<void> {
+    return httpClient.delete<void>(`/comments/${encodeURIComponent(commentId)}`, {
+      headers: shareContextHeaders(shareToken, shareAlbumId),
+    });
   },
 
   async getAuthorProfile(userId: string): Promise<PublicAuthorProfile> {

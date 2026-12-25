@@ -5,6 +5,7 @@ import { Images, Pencil, Plus, Share2, Trash2 } from 'lucide-react';
 import { CommentSection } from '@/features/comments';
 import { MediaLightbox, MediaPickerDialog } from '@/features/media';
 import { ShareResourceDialog } from '@/features/sharing';
+import { useSharedCommentDisplay } from '@/features/sharing/hooks/useSharedCommentDisplay';
 import { useAuth } from '@/shared/auth';
 import { formatDateTime } from '@/shared/lib/format';
 import { ROUTES } from '@/shared/lib/routes';
@@ -145,6 +146,10 @@ export function AlbumDetailPage(): React.JSX.Element {
   const mediaItems = mediaQuery.data?.data ?? [];
   const totalPages = mediaQuery.data?.meta.totalPages ?? 0;
   const isOwner = Boolean(album && user && album.ownerId === user.id);
+  const effectivePermission =
+    album?.effectivePermission ?? (isOwner ? 'EDIT' : 'VIEW');
+  const canEdit = isOwner || effectivePermission === 'EDIT';
+  const canComment = useSharedCommentDisplay('ALBUM', album?.albumId, album?.effectivePermission, isOwner);
 
   function handleMove(index: number, direction: 'up' | 'down'): void {
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
@@ -193,26 +198,32 @@ export function AlbumDetailPage(): React.JSX.Element {
             : `Created ${formatDateTime(album.createdAt)}`
         }
         actions={
-          isOwner ? (
-            <>
+          <>
+            {canEdit ? (
               <Button size="sm" onClick={() => setPickerOpen(true)}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Add media
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setShareOpen(true)}>
-                <Share2 className="h-4 w-4" aria-hidden="true" />
-                Share
-              </Button>
+            ) : null}
+            {canEdit ? (
               <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
                 <Pencil className="h-4 w-4" aria-hidden="true" />
                 Edit
               </Button>
-              <Button variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                Delete
-              </Button>
-            </>
-          ) : null
+            ) : null}
+            {isOwner ? (
+              <>
+                <Button variant="outline" size="sm" onClick={() => setShareOpen(true)}>
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                  Share
+                </Button>
+                <Button variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  Delete
+                </Button>
+              </>
+            ) : null}
+          </>
         }
       />
 
@@ -234,7 +245,7 @@ export function AlbumDetailPage(): React.JSX.Element {
           title="This album is empty"
           description="Add photos from your gallery to populate this album."
           action={
-            isOwner ? (
+            canEdit ? (
               <Button onClick={() => setPickerOpen(true)}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Add media
@@ -246,7 +257,8 @@ export function AlbumDetailPage(): React.JSX.Element {
         <>
           <AlbumMediaGrid
             items={mediaItems}
-            canEdit={isOwner}
+            canEdit={canEdit}
+            shareAlbumId={album.albumId}
             reordering={reorderMutation.isPending}
             removingMediaId={removeMutationId(removeMediaMutation)}
             onPreview={setLightboxIndex}
@@ -261,7 +273,11 @@ export function AlbumDetailPage(): React.JSX.Element {
         </>
       )}
 
-      <CommentSection targetType="ALBUM" targetId={album.albumId} />
+      <CommentSection
+        targetType="ALBUM"
+        targetId={album.albumId}
+        readOnly={!canComment}
+      />
 
       <AlbumFormDialog
         open={editOpen}
@@ -285,6 +301,7 @@ export function AlbumDetailPage(): React.JSX.Element {
           mediaId: item.mediaId,
           title: `${album.title} — Photo ${idx + 1}`,
         }))}
+        shareAlbumId={album.albumId}
         currentIndex={lightboxIndex}
         onClose={() => setLightboxIndex(null)}
         onNavigate={setLightboxIndex}

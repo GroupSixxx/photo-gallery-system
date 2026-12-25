@@ -3,6 +3,7 @@ import type { DataResponse } from '@/shared/types/api';
 
 export type AlbumSortBy = 'createdAt' | 'updatedAt' | 'title';
 export type SortOrder = 'asc' | 'desc';
+export type AlbumPermission = 'VIEW' | 'COMMENT' | 'EDIT';
 
 export interface AlbumDto {
   albumId: string;
@@ -11,6 +12,7 @@ export interface AlbumDto {
   description: string | null;
   createdAt: string;
   updatedAt: string;
+  effectivePermission?: AlbumPermission;
 }
 
 export interface AlbumMediaDto {
@@ -73,6 +75,10 @@ export interface UpdateAlbumInput {
   description?: string | null;
 }
 
+export interface AlbumMutationOptions {
+  shareToken?: string;
+}
+
 export const albumsApi = {
   listAlbums(params: ListAlbumsParams = {}): Promise<AlbumListResponse> {
     const query: QueryParams = {
@@ -108,10 +114,17 @@ export const albumsApi = {
     return response.data;
   },
 
-  async updateAlbum(albumId: string, input: UpdateAlbumInput): Promise<AlbumDto> {
+  async updateAlbum(
+    albumId: string,
+    input: UpdateAlbumInput,
+    options: AlbumMutationOptions = {},
+  ): Promise<AlbumDto> {
+    const headers: HeadersInit | undefined = options.shareToken
+      ? { 'X-Share-Token': options.shareToken }
+      : undefined;
     const response = await httpClient.patch<DataResponse<AlbumDto>>(
       `/albums/${encodeURIComponent(albumId)}`,
-      { body: input },
+      { body: input, headers },
     );
     return response.data;
   },
@@ -141,27 +154,46 @@ export const albumsApi = {
     );
   },
 
-  async addAlbumMedia(albumId: string, mediaId: string): Promise<AlbumMediaDto> {
+  async addAlbumMedia(
+    albumId: string,
+    mediaId: string,
+    options: AlbumMutationOptions = {},
+  ): Promise<AlbumMediaDto> {
+    const headers: HeadersInit | undefined = options.shareToken
+      ? { 'X-Share-Token': options.shareToken }
+      : undefined;
     const response = await httpClient.post<DataResponse<AlbumMediaDto>>(
       `/albums/${encodeURIComponent(albumId)}/media`,
-      { body: { mediaId } },
+      { body: { mediaId }, headers },
     );
     return response.data;
   },
 
-  removeAlbumMedia(albumId: string, mediaId: string): Promise<void> {
+  removeAlbumMedia(
+    albumId: string,
+    mediaId: string,
+    options: AlbumMutationOptions = {},
+  ): Promise<void> {
+    const headers: HeadersInit | undefined = options.shareToken
+      ? { 'X-Share-Token': options.shareToken }
+      : undefined;
     return httpClient.delete<void>(
       `/albums/${encodeURIComponent(albumId)}/media/${encodeURIComponent(mediaId)}`,
+      { headers },
     );
   },
 
   async reorderAlbumMedia(
     albumId: string,
     orderedMediaIds: string[],
+    options: AlbumMutationOptions = {},
   ): Promise<ReorderAlbumMediaResult> {
+    const headers: HeadersInit | undefined = options.shareToken
+      ? { 'X-Share-Token': options.shareToken }
+      : undefined;
     const response = await httpClient.put<DataResponse<ReorderAlbumMediaResult>>(
       `/albums/${encodeURIComponent(albumId)}/media/order`,
-      { body: { orderedMediaIds } },
+      { body: { orderedMediaIds }, headers },
     );
     return response.data;
   },

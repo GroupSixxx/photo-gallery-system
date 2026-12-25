@@ -64,6 +64,90 @@ describe('ShareResourceDialog', () => {
       isPublic: true,
     });
   });
+
+  it('creates a specific-user share by recipient email instead of user ID', async () => {
+    const user = userEvent.setup();
+    let createPayload: Record<string, unknown> | null = null;
+
+    server.use(
+      http.post('*/api/v1/sharing/shares', async ({ request }) => {
+        createPayload = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          {
+            data: {
+              id: 'share-2',
+              resourceType: 'ALBUM',
+              resourceId: '66666666-6666-4666-8666-666666666666',
+              ownerId: 'user-1',
+              recipientUserId: '77777777-7777-4777-8777-777777777777',
+              recipientEmail: 'friend@example.com',
+              permission: 'COMMENT',
+              isPublic: false,
+              expiresAt: null,
+              revokedAt: null,
+              createdAt: '2026-12-21T00:00:00.000Z',
+              updatedAt: '2026-12-21T00:00:00.000Z',
+              status: 'active',
+            },
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    renderWithProviders(
+      <ShareResourceDialog
+        open
+        onClose={() => undefined}
+        resourceType="ALBUM"
+        resourceId="66666666-6666-4666-8666-666666666666"
+        resourceLabel="Weekend Trip"
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /specific user/i }));
+    await user.type(screen.getByLabelText(/recipient email/i), 'Friend@Example.com');
+    await user.selectOptions(screen.getByLabelText(/permission/i), 'COMMENT');
+    await user.click(screen.getByRole('button', { name: /create share/i }));
+
+    expect(await screen.findByText('Share created')).toBeInTheDocument();
+    expect(createPayload).toEqual({
+      resourceType: 'ALBUM',
+      resourceId: '66666666-6666-4666-8666-666666666666',
+      permission: 'COMMENT',
+      isPublic: false,
+      recipientEmail: 'Friend@Example.com',
+      expiresAt: null,
+    });
+    expect(createPayload).not.toHaveProperty('recipientUserId');
+  });
+
+  it('validates the recipient email before submitting a user share', async () => {
+    const user = userEvent.setup();
+    let called = false;
+    server.use(
+      http.post('*/api/v1/sharing/shares', () => {
+        called = true;
+        return HttpResponse.json({ data: {} }, { status: 201 });
+      }),
+    );
+
+    renderWithProviders(
+      <ShareResourceDialog
+        open
+        onClose={() => undefined}
+        resourceType="MEDIA"
+        resourceId="55555555-5555-4555-8555-555555555555"
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /specific user/i }));
+    await user.click(screen.getByRole('button', { name: /create share/i }));
+
+    expect(await screen.findByText(/recipient email is required/i)).toBeInTheDocument();
+    expect(called).toBe(false);
+  });
+
 });
 
 describe('PublicSharePage', () => {

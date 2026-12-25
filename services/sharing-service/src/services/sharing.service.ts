@@ -28,6 +28,10 @@ import type {
   UpdateShareBody,
 } from '../validators/sharing.validators';
 import {
+  authServiceClient,
+  type UserDirectoryClient,
+} from './auth.client';
+import {
   targetServiceClient,
   type TargetValidationClient,
 } from './target.client';
@@ -49,6 +53,7 @@ export interface ShareView {
   resourceId: string;
   ownerId: string;
   recipientUserId: string | null;
+  recipientEmail: string | null;
   permission: SharePermission;
   isPublic: boolean;
   expiresAt: string | null;
@@ -116,6 +121,7 @@ export interface SharingServiceDependencies {
   processedEvents?: Pick<typeof processedTargetEventRepository, 'hasDeletionTombstone'>;
   outbox?: Pick<typeof outboxEventRepository, 'enqueue'>;
   targetClient?: TargetValidationClient;
+  directoryClient?: UserDirectoryClient;
   transact?: TransactionRunner;
   clock?: () => Date;
   generateId?: () => string;
@@ -142,6 +148,7 @@ function toShareView(share: Share, now: Date): ShareView {
     resourceId: share.resourceId,
     ownerId: share.ownerId,
     recipientUserId: share.recipientUserId,
+    recipientEmail: share.recipientEmail,
     permission: share.permission,
     isPublic: share.isPublic,
     expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
@@ -183,6 +190,7 @@ export class SharingService {
   private readonly processedEvents: NonNullable<SharingServiceDependencies['processedEvents']>;
   private readonly outbox: NonNullable<SharingServiceDependencies['outbox']>;
   private readonly targetClient: TargetValidationClient;
+  private readonly directoryClient: UserDirectoryClient;
   private readonly transact: TransactionRunner;
   private readonly clock: () => Date;
   private readonly generateId: () => string;
@@ -193,6 +201,7 @@ export class SharingService {
     this.processedEvents = dependencies.processedEvents ?? processedTargetEventRepository;
     this.outbox = dependencies.outbox ?? outboxEventRepository;
     this.targetClient = dependencies.targetClient ?? targetServiceClient;
+    this.directoryClient = dependencies.directoryClient ?? authServiceClient;
     this.transact = dependencies.transact ?? defaultTransact;
     this.clock = dependencies.clock ?? (() => new Date());
     this.generateId = dependencies.generateId ?? (() => randomUUID());
@@ -222,7 +231,15 @@ export class SharingService {
       throw Errors.forbidden('Only the resource owner can create shares.');
     }
 
-    const recipientUserId = input.isPublic ? null : (input.recipientUserId ?? null);
+    let recipientUserId = input.isPublic ? null : (input.recipientUserId ?? null);
+    const recipientEmail = input.isPublic ? null : (input.recipientEmail ?? null);
+    if (!input.isPublic && recipientEmail) {
+      const resolvedRecipient = await this.directoryClient.lookupByEmail({
+        email: recipientEmail,
+        requestId: context.requestId,
+      });
+      recipientUserId = resolvedRecipient.userId;
+    }
     if (!input.isPublic && recipientUserId === validatedTarget.ownerId) {
       throw Errors.conflict(
         'Resource owner already holds full privileges and cannot be added as a recipient.',
@@ -295,6 +312,7 @@ export class SharingService {
               resourceId: validatedTarget.resourceId,
               ownerId: validatedTarget.ownerId,
               recipientUserId,
+              recipientEmail,
               permission: input.permission,
               isPublic: input.isPublic,
               tokenHash,

@@ -21,6 +21,16 @@ export const contentQuerySchema = z.object({
   variant: z.enum(ALLOWED_VARIANTS).optional(),
 });
 
+export const updateMediaBodySchema = z
+  .object({
+    originalFilename: z
+      .string()
+      .trim()
+      .min(1, 'originalFilename is required.')
+      .max(200, 'originalFilename must be at most 200 characters.'),
+  })
+  .strict();
+
 const variantResultSchema = z
   .object({
     variant: z.enum(ALLOWED_VARIANTS),

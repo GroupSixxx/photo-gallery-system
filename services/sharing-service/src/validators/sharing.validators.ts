@@ -21,6 +21,14 @@ const shareTokenInputSchema = z
   .min(16, 'shareToken is invalid.')
   .max(512, 'shareToken is invalid.');
 
+const recipientEmailSchema = z
+  .string()
+  .trim()
+  .min(1, 'recipientEmail is required when isPublic is false.')
+  .max(254, 'recipientEmail must be at most 254 characters.')
+  .pipe(z.email('recipientEmail must be a valid email address.'))
+  .transform((value) => value.toLowerCase());
+
 export const shareIdParamsSchema = z
   .object({
     shareId: canonicalUuidSchema('shareId must be a valid UUID.'),
@@ -36,23 +44,46 @@ export const createShareBodySchema = z
     recipientUserId: canonicalUuidSchema('recipientUserId must be a valid UUID.')
       .nullable()
       .optional(),
+    recipientEmail: recipientEmailSchema.nullable().optional(),
     expiresAt: z.iso.datetime({ offset: true }).nullable().optional(),
   })
   .strict()
   .superRefine((body, ctx) => {
+    const hasRecipientUserId =
+      body.recipientUserId !== undefined && body.recipientUserId !== null;
+    const hasRecipientEmail = body.recipientEmail !== undefined && body.recipientEmail !== null;
+
     if (body.isPublic) {
-      if (body.recipientUserId !== undefined && body.recipientUserId !== null) {
+      if (hasRecipientUserId) {
         ctx.addIssue({
           code: 'custom',
           path: ['recipientUserId'],
           message: 'Public shares cannot specify recipientUserId.',
         });
       }
-    } else if (!body.recipientUserId) {
+      if (hasRecipientEmail) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['recipientEmail'],
+          message: 'Public shares cannot specify recipientEmail.',
+        });
+      }
+      return;
+    }
+
+    if (hasRecipientUserId && hasRecipientEmail) {
       ctx.addIssue({
         code: 'custom',
-        path: ['recipientUserId'],
-        message: 'recipientUserId is required when isPublic is false.',
+        path: ['recipientEmail'],
+        message: 'Specify either recipientEmail or recipientUserId, not both.',
+      });
+      return;
+    }
+    if (!hasRecipientUserId && !hasRecipientEmail) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['recipientEmail'],
+        message: 'recipientEmail is required when isPublic is false.',
       });
     }
   });

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { Maximize2, Share2, Trash2 } from 'lucide-react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Maximize2, Pencil, Share2, Trash2 } from 'lucide-react';
 import { useAuth } from '@/shared/auth';
 import { formatBytes, formatDateTime } from '@/shared/lib/format';
 import { ROUTES } from '@/shared/lib/routes';
@@ -21,13 +21,22 @@ import {
 } from '@/shared/ui';
 import { CommentSection } from '@/features/comments';
 import { ShareResourceDialog } from '@/features/sharing';
+import { useSharedCommentDisplay } from '@/features/sharing/hooks/useSharedCommentDisplay';
 import { AuthMediaImage } from '../components/AuthMediaImage';
+import { MediaEditDialog } from '../components/MediaEditDialog';
 import { MediaLightbox } from '../components/MediaLightbox';
 import { MediaStatusBadge } from '../components/MediaStatusBadge';
-import { useDeleteMedia, useMediaDetail } from '../hooks/useMedia';
+import { useDeleteMedia, useMediaDetail, useUpdateMedia } from '../hooks/useMedia';
 
 export function MediaDetailPage(): React.JSX.Element {
   const { mediaId } = useParams<{ mediaId: string }>();
+  const [searchParams] = useSearchParams();
+  const albumIdParam = searchParams.get('albumId') ?? undefined;
+  const shareAlbumId =
+    albumIdParam &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(albumIdParam)
+      ? albumIdParam.toLowerCase()
+      : undefined;
   const navigate = useNavigate();
   const { user } = useAuth();
   const { toast } = useToast();
@@ -35,12 +44,38 @@ export function MediaDetailPage(): React.JSX.Element {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
 
-  const mediaQuery = useMediaDetail(mediaId);
+  const mediaQuery = useMediaDetail(mediaId, { shareAlbumId });
   const deleteMutation = useDeleteMedia();
+  const updateMutation = useUpdateMedia();
 
   const media = mediaQuery.data;
   const isOwner = Boolean(media && user && media.ownerId === user.id);
+  const effectivePermission =
+    media?.effectivePermission ?? (isOwner ? 'EDIT' : 'VIEW');
+  const canEdit = isOwner || effectivePermission === 'EDIT';
+  const canComment = useSharedCommentDisplay('MEDIA', media?.mediaId, media?.effectivePermission, isOwner);
+
+  function handleConfirmEdit(originalFilename: string): void {
+    if (!media) return;
+    updateMutation.mutate(
+      { mediaId: media.mediaId, originalFilename, shareAlbumId },
+      {
+        onSuccess: () => {
+          toast({ title: 'Photo details updated', variant: 'success' });
+          setEditOpen(false);
+        },
+        onError: (err) => {
+          toast({
+            title: 'Could not update media',
+            description: getErrorMessage(err),
+            variant: 'error',
+          });
+        },
+      },
+    );
+  }
 
   function handleConfirmDelete(): void {
     if (!media) return;
@@ -102,6 +137,16 @@ export function MediaDetailPage(): React.JSX.Element {
               <Maximize2 className="h-4 w-4" aria-hidden="true" />
               View fullscreen
             </Button>
+            {canEdit ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setEditOpen(true)}
+              >
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+                Edit
+              </Button>
+            ) : null}
             {isOwner ? (
               <>
                 <Button
@@ -148,6 +193,7 @@ export function MediaDetailPage(): React.JSX.Element {
                 alt={media.originalFilename}
                 variant="display"
                 status={media.status}
+                shareAlbumId={shareAlbumId}
                 className="aspect-[16/10] w-full bg-slate-900"
                 imgClassName="object-contain"
               />
@@ -215,7 +261,20 @@ export function MediaDetailPage(): React.JSX.Element {
         </Card>
       </div>
 
-      <CommentSection targetType="MEDIA" targetId={media.mediaId} />
+      <CommentSection
+        targetType="MEDIA"
+        targetId={media.mediaId}
+        shareAlbumId={shareAlbumId}
+        readOnly={!canComment}
+      />
+
+      <MediaEditDialog
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        initialFilename={media.originalFilename}
+        onSubmit={handleConfirmEdit}
+        loading={updateMutation.isPending}
+      />
 
       <ShareResourceDialog
         open={shareOpen}
@@ -233,6 +292,7 @@ export function MediaDetailPage(): React.JSX.Element {
             status: media.status,
           },
         ]}
+        shareAlbumId={shareAlbumId}
         currentIndex={lightboxOpen ? 0 : null}
         onClose={() => setLightboxOpen(false)}
       />

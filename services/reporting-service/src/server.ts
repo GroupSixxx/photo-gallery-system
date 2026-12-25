@@ -12,9 +12,10 @@ async function bootstrap(): Promise<void> {
   try {
     await reportingConsumer.start();
   } catch (error) {
-    logger.warn('Initial RabbitMQ consumer startup failed', {
+    logger.warn('Initial RabbitMQ consumer startup failed; scheduling reconnect', {
       reason: error instanceof Error ? error.message : 'unknown',
     });
+    reportingConsumer.scheduleReconnect();
   }
 
   const app = createApp();

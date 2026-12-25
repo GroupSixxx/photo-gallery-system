@@ -114,4 +114,48 @@ describe('Sharing Zod validators', () => {
       sortOrder: 'desc',
     });
   });
+
+  it('accepts email recipients, normalizes them, and rejects mixed or missing recipient identifiers', () => {
+    const resourceId = randomUUID();
+    const parsed = createShareBodySchema.parse({
+      resourceType: 'MEDIA',
+      resourceId,
+      permission: 'COMMENT',
+      isPublic: false,
+      recipientEmail: '  Friend@Example.COM ',
+    });
+    expect(parsed.recipientEmail).toBe('friend@example.com');
+    expect(parsed.recipientUserId).toBeUndefined();
+
+    expect(
+      createShareBodySchema.safeParse({
+        resourceType: 'MEDIA',
+        resourceId,
+        permission: 'VIEW',
+        isPublic: false,
+        recipientEmail: 'friend@example.com',
+        recipientUserId: randomUUID(),
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createShareBodySchema.safeParse({
+        resourceType: 'MEDIA',
+        resourceId,
+        permission: 'VIEW',
+        isPublic: false,
+        recipientEmail: 'not-an-email',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createShareBodySchema.safeParse({
+        resourceType: 'MEDIA',
+        resourceId,
+        permission: 'VIEW',
+        isPublic: true,
+        recipientEmail: 'friend@example.com',
+      }).success,
+    ).toBe(false);
+  });
 });

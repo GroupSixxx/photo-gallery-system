@@ -47,7 +47,7 @@ export function ShareResourceDialog({
     resolver: zodResolver(shareFormSchema),
     defaultValues: {
       mode: 'public',
-      recipientUserId: '',
+      recipientEmail: '',
       permission: 'VIEW',
       expiresAt: '',
     },
@@ -59,7 +59,7 @@ export function ShareResourceDialog({
     if (open) {
       form.reset({
         mode: 'public',
-        recipientUserId: '',
+        recipientEmail: '',
         permission: 'VIEW',
         expiresAt: '',
       });
@@ -79,7 +79,7 @@ export function ShareResourceDialog({
         resourceId,
         permission: values.permission,
         isPublic: values.mode === 'public',
-        recipientUserId: values.mode === 'user' ? values.recipientUserId : undefined,
+        recipientEmail: values.mode === 'user' ? values.recipientEmail : undefined,
         expiresAt: values.expiresAt ? new Date(values.expiresAt).toISOString() : null,
       }),
     onSuccess: (result) => {
@@ -232,17 +232,19 @@ export function ShareResourceDialog({
 
           {mode === 'user' ? (
             <FormField
-              label="Recipient user ID"
-              htmlFor="share-recipient-id"
+              label="Recipient email"
+              htmlFor="share-recipient-email"
               required
-              hint="Enter the recipient's UUID."
-              error={form.formState.errors.recipientUserId?.message}
+              hint="Enter the email address of the person you want to share with."
+              error={form.formState.errors.recipientEmail?.message}
             >
               <Input
-                id="share-recipient-id"
-                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                invalid={Boolean(form.formState.errors.recipientUserId)}
-                {...form.register('recipientUserId')}
+                id="share-recipient-email"
+                type="email"
+                autoComplete="email"
+                placeholder="name@example.com"
+                invalid={Boolean(form.formState.errors.recipientEmail)}
+                {...form.register('recipientEmail')}
               />
             </FormField>
           ) : null}

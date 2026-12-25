@@ -13,6 +13,7 @@ import {
 import { createApp } from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
 import { shareRepository } from '../../src/repositories/share.repository';
+import { AuthServiceClient, authServiceClient } from '../../src/services/auth.client';
 import {
   TargetServiceClient,
   targetServiceClient,
@@ -45,6 +46,14 @@ describe('Sharing API integration tests', () => {
     });
     vi.spyOn(targetServiceClient, 'validateTarget').mockImplementation((input) =>
       stubClient.validateTarget(input),
+    );
+    const authClient = new AuthServiceClient({
+      baseUrl: stub.authBaseUrl,
+      timeoutMs: 2_000,
+      internalServiceToken: 'test-internal-service-token-32-chars-min',
+    });
+    vi.spyOn(authServiceClient, 'lookupByEmail').mockImplementation((input) =>
+      authClient.lookupByEmail(input),
     );
   });
 
@@ -194,6 +203,87 @@ describe('Sharing API integration tests', () => {
     const outbox = await prisma.sharingOutboxEvent.findMany();
     expect(outbox).toHaveLength(1);
     expect(outbox[0]?.eventType).toBe('sharing.created');
+  });
+
+  it('resolves recipient emails through Auth Service, persists recipientEmail, and rejects unknown or duplicate-identifier payloads', async () => {
+    const ownerId = randomUUID();
+    const recipientId = randomUUID();
+    const albumId = randomUUID();
+    stub.allowAlbum(albumId, ownerId);
+    stub.allowEmail('friend@example.com', recipientId);
+
+    const ownerToken = signTestAccessToken({ sub: ownerId });
+
+    const createdRes = await request(app)
+      .post('/api/v1/sharing/shares')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        resourceType: 'ALBUM',
+        resourceId: albumId,
+        permission: 'COMMENT',
+        isPublic: false,
+        recipientEmail: '  Friend@Example.COM ',
+      })
+      .expect(201);
+
+    expect(createdRes.body.data).toMatchObject({
+      recipientUserId: recipientId,
+      recipientEmail: 'friend@example.com',
+    });
+
+    const stored = await prisma.share.findUniqueOrThrow({ where: { id: createdRes.body.data.id } });
+    expect(stored.recipientUserId).toBe(recipientId);
+    expect(stored.recipientEmail).toBe('friend@example.com');
+
+    const outgoing = await request(app)
+      .get('/api/v1/sharing/shares')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+    expect(outgoing.body.data[0]).toMatchObject({
+      recipientUserId: recipientId,
+      recipientEmail: 'friend@example.com',
+    });
+
+    const unknownEmail = await request(app)
+      .post('/api/v1/sharing/shares')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        resourceType: 'ALBUM',
+        resourceId: albumId,
+        permission: 'VIEW',
+        isPublic: false,
+        recipientEmail: 'missing@example.com',
+      })
+      .expect(404);
+    expect(unknownEmail.body.error.code).toBe('NOT_FOUND');
+
+    const bothRecipients = await request(app)
+      .post('/api/v1/sharing/shares')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        resourceType: 'ALBUM',
+        resourceId: albumId,
+        permission: 'VIEW',
+        isPublic: false,
+        recipientEmail: 'friend@example.com',
+        recipientUserId: recipientId,
+      })
+      .expect(400);
+    expect(bothRecipients.body.error.code).toBe('VALIDATION_ERROR');
+
+    stub.allowEmail('owner@example.com', ownerId);
+    const selfEmail = await request(app)
+      .post('/api/v1/sharing/shares')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        resourceType: 'ALBUM',
+        resourceId: albumId,
+        permission: 'VIEW',
+        isPublic: false,
+        recipientEmail: 'owner@example.com',
+      })
+      .expect(409);
+    expect(selfEmail.body.error.code).toBe('CONFLICT');
   });
 
   it('creates public link storing only SHA-256 hash, audits resolutions cleanly, updates, and revokes', async () => {

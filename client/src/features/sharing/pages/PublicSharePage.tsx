@@ -1,10 +1,18 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { Clock, Images, Link2Off, Maximize2 } from 'lucide-react';
-import { albumsApi } from '@/features/albums';
-import { AuthMediaImage, MediaLightbox, mediaApi } from '@/features/media';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Clock, Images, Link2Off, Maximize2, Pencil, Plus } from 'lucide-react';
+import { AlbumFormDialog, albumsApi } from '@/features/albums';
+import { CommentSection } from '@/features/comments';
+import {
+  AuthMediaImage,
+  MediaEditDialog,
+  MediaLightbox,
+  MediaPickerDialog,
+  mediaApi,
+} from '@/features/media';
 import { ApiError } from '@/shared/api';
+import { useAuth } from '@/shared/auth';
 import { formatBytes, formatDateTime } from '@/shared/lib/format';
 import { ROUTES } from '@/shared/lib/routes';
 import { getErrorMessage } from '@/shared/types/api';
@@ -19,6 +27,7 @@ import {
   ErrorState,
   Pagination,
   Skeleton,
+  useToast,
 } from '@/shared/ui';
 import { sharingApi, sharingQueryKeys } from '../api/sharingApi';
 
@@ -26,8 +35,14 @@ const ALBUM_MEDIA_PAGE_SIZE = 24;
 
 export function PublicSharePage(): React.JSX.Element {
   const { token } = useParams<{ token: string }>();
+  const { isAuthenticated } = useAuth();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [albumPage, setAlbumPage] = useState(1);
+  const [editAlbumOpen, setEditAlbumOpen] = useState(false);
+  const [editMediaOpen, setEditMediaOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const resolveQuery = useQuery({
     queryKey: sharingQueryKeys.publicResolve(token ?? ''),
@@ -62,6 +77,68 @@ export function PublicSharePage(): React.JSX.Element {
       }),
     enabled: Boolean(resolved && resolved.resourceType === 'ALBUM' && token),
     retry: false,
+  });
+
+  const resolvedResourceId = resolved?.resourceId ?? '';
+  const addMediaMutation = useMutation({
+    mutationFn: async (mediaIds: string[]) => {
+      for (const mediaId of mediaIds) {
+        await albumsApi.addAlbumMedia(resolvedResourceId, mediaId, { shareToken: token });
+      }
+    },
+    onSuccess: () => {
+      setPickerOpen(false);
+      void queryClient.invalidateQueries({
+        queryKey: ['albums', 'public-share-media', resolvedResourceId, token],
+      });
+      toast({ title: 'Media added to album', variant: 'success' });
+    },
+    onError: (err) => {
+      toast({ title: 'Could not add media', description: getErrorMessage(err), variant: 'error' });
+    },
+  });
+  const updateAlbumMutation = useMutation({
+    mutationFn: (values: { title: string; description: string | null }) =>
+      albumsApi.updateAlbum(resolvedResourceId, values, { shareToken: token }),
+    onSuccess: () => {
+      setEditAlbumOpen(false);
+      void queryClient.invalidateQueries({
+        queryKey: ['albums', 'public-share', resolvedResourceId, token],
+      });
+      void queryClient.invalidateQueries({ queryKey: ['albums'] });
+      toast({ title: 'Album updated', variant: 'success' });
+    },
+    onError: (err) => {
+      toast({
+        title: 'Could not update album',
+        description: getErrorMessage(err),
+        variant: 'error',
+      });
+    },
+  });
+
+  const updateMediaMutation = useMutation({
+    mutationFn: (originalFilename: string) =>
+      mediaApi.updateMedia(
+        resolvedResourceId,
+        { originalFilename },
+        { shareToken: token },
+      ),
+    onSuccess: () => {
+      setEditMediaOpen(false);
+      void queryClient.invalidateQueries({
+        queryKey: ['media', 'public-share', resolvedResourceId, token],
+      });
+      void queryClient.invalidateQueries({ queryKey: ['media'] });
+      toast({ title: 'Photo details updated', variant: 'success' });
+    },
+    onError: (err) => {
+      toast({
+        title: 'Could not update media',
+        description: getErrorMessage(err),
+        variant: 'error',
+      });
+    },
   });
 
   if (resolveQuery.isLoading) {
@@ -114,6 +191,9 @@ export function PublicSharePage(): React.JSX.Element {
   const albumMediaItems = albumMediaQuery.data?.data ?? [];
   const albumTotalPages = albumMediaQuery.data?.meta.totalPages ?? 0;
   const albumTitle = albumDetailQuery.data?.title ?? 'Shared album';
+  const effectivePermission = resolved.permission;
+  const canEdit = effectivePermission === 'EDIT';
+  const canComment = canEdit || effectivePermission === 'COMMENT';
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 py-4">
@@ -138,13 +218,41 @@ export function PublicSharePage(): React.JSX.Element {
           ) : null}
         </div>
 
-        {resolved.resourceType === 'MEDIA' ? (
-          <Button variant="outline" size="sm" onClick={() => setLightboxIndex(0)}>
-            <Maximize2 className="h-4 w-4" aria-hidden="true" />
-            View fullscreen
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {resolved.resourceType === 'MEDIA' ? (
+            <>
+              <Button variant="outline" size="sm" onClick={() => setLightboxIndex(0)}>
+                <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                View fullscreen
+              </Button>
+              {canEdit && isAuthenticated ? (
+                <Button variant="outline" size="sm" onClick={() => setEditMediaOpen(true)}>
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
+                  Edit
+                </Button>
+              ) : null}
+            </>
+          ) : canEdit && isAuthenticated ? (
+            <>
+              <Button size="sm" onClick={() => setPickerOpen(true)}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add media
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setEditAlbumOpen(true)}>
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+                Edit album
+              </Button>
+            </>
+          ) : null}
+        </div>
       </div>
+
+      {canEdit && !isAuthenticated ? (
+        <p className="text-sm text-slate-600">
+          This share grants edit access. Sign in to edit this{' '}
+          {resolved.resourceType === 'MEDIA' ? 'photo' : 'album'}.
+        </p>
+      ) : null}
 
       {resolved.resourceType === 'MEDIA' ? (
         <>
@@ -280,6 +388,44 @@ export function PublicSharePage(): React.JSX.Element {
             onNavigate={setLightboxIndex}
           />
         </>
+      )}
+
+      <CommentSection
+        targetType={resolved.resourceType}
+        targetId={resolved.resourceId}
+        shareToken={token}
+        readOnly={!canComment}
+      />
+
+      {resolved.resourceType === 'ALBUM' ? (
+        <>
+          <MediaPickerDialog
+            open={pickerOpen}
+            onClose={() => setPickerOpen(false)}
+            excludeMediaIds={albumMediaItems.map((item) => item.mediaId)}
+            isSubmitting={addMediaMutation.isPending}
+            onConfirm={(ids) => addMediaMutation.mutateAsync(ids)}
+          />
+          <AlbumFormDialog
+          open={editAlbumOpen}
+          onClose={() => setEditAlbumOpen(false)}
+          mode="edit"
+          initialValues={{
+            title: albumDetailQuery.data?.title ?? '',
+            description: albumDetailQuery.data?.description ?? null,
+          }}
+          loading={updateAlbumMutation.isPending}
+          onSubmit={(values) => updateAlbumMutation.mutate(values)}
+          />
+        </>
+      ) : (
+        <MediaEditDialog
+          open={editMediaOpen}
+          onClose={() => setEditMediaOpen(false)}
+          initialFilename={mediaDetailQuery.data?.originalFilename ?? ''}
+          loading={updateMediaMutation.isPending}
+          onSubmit={(originalFilename) => updateMediaMutation.mutate(originalFilename)}
+        />
       )}
     </div>
   );

@@ -173,4 +173,38 @@ describe('TargetServiceClient', () => {
       slowBodyClient.validateTarget({ targetType: 'MEDIA', targetId: id, bearerToken: 't' }),
     ).rejects.toMatchObject({ statusCode: 503, code: 'SERVICE_UNAVAILABLE' });
   });
+
+  it('forwards share token and shared album context headers to owning services', async () => {
+    const mediaId = randomUUID();
+    const ownerId = randomUUID();
+    const albumId = randomUUID();
+    let capturedHeaders: Record<string, string> = {};
+
+    const client = new TargetServiceClient({
+      albumBaseUrl,
+      mediaBaseUrl,
+      fetchFn: (async (_url, init) => {
+        capturedHeaders = init?.headers as Record<string, string>;
+        return new Response(
+          JSON.stringify({
+            data: { mediaId, ownerId, status: 'READY' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }) as typeof fetch,
+    });
+
+    await client.validateTarget({
+      targetType: 'MEDIA',
+      targetId: mediaId,
+      bearerToken: 'tok-123',
+      shareToken: 'share-token-1234567890',
+      shareAlbumId: albumId,
+      requestId: 'req-789',
+    });
+
+    expect(capturedHeaders['X-Share-Token']).toBe('share-token-1234567890');
+    expect(capturedHeaders['X-Share-Album-Id']).toBe(albumId);
+    expect(capturedHeaders.Authorization).toBe('Bearer tok-123');
+  });
 });

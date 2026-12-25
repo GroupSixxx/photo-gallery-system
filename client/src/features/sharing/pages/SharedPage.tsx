@@ -310,7 +310,7 @@ export function SharedPage(): React.JSX.Element {
                       {direction === 'outgoing'
                         ? share.isPublic
                           ? 'Anyone with the link'
-                          : `Recipient: ${share.recipientUserId ?? '—'}`
+                          : `Recipient: ${share.recipientEmail ?? share.recipientUserId ?? '—'}`
                         : `Owner: ${share.ownerId}`}
                       {' · '}
                       Created {formatDateTime(share.createdAt)}

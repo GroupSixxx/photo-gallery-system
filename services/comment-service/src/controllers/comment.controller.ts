@@ -22,6 +22,15 @@ function extractShareToken(req: Request): string | undefined {
   return typeof header === 'string' && header.trim().length > 0 ? header.trim() : undefined;
 }
 
+function extractShareAlbumId(req: Request): string | undefined {
+  const header = req.headers['x-share-album-id'];
+  if (typeof header !== 'string') return undefined;
+  const candidate = header.trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate)
+    ? candidate.toLowerCase()
+    : undefined;
+}
+
 /** HTTP adapters for comment endpoints; all domain logic stays in CommentService. */
 export const commentController = {
   async createComment(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -33,6 +42,7 @@ export const commentController = {
         authorId,
         bearerToken,
         shareToken: extractShareToken(req),
+        shareAlbumId: extractShareAlbumId(req),
         targetType: body.targetType,
         targetId: body.targetId,
         parentId: body.parentId ?? null,
@@ -53,6 +63,7 @@ export const commentController = {
       const result = await commentService.listComments({
         bearerToken,
         shareToken: extractShareToken(req),
+        shareAlbumId: extractShareAlbumId(req),
         targetType: query.targetType,
         targetId: query.targetId,
         parentId: query.parentId,
@@ -77,6 +88,8 @@ export const commentController = {
       const comment = await commentService.getComment({
         commentId,
         bearerToken,
+        shareToken: extractShareToken(req),
+        shareAlbumId: extractShareAlbumId(req),
         requestId: req.requestId,
       });
       res.status(200).json({ data: comment });
@@ -95,6 +108,8 @@ export const commentController = {
         commentId,
         callerId,
         bearerToken,
+        shareToken: extractShareToken(req),
+        shareAlbumId: extractShareAlbumId(req),
         content: body.content,
         context: { correlationId: req.requestId },
       });
@@ -113,6 +128,8 @@ export const commentController = {
         commentId,
         callerId,
         bearerToken,
+        shareToken: extractShareToken(req),
+        shareAlbumId: extractShareAlbumId(req),
         context: { correlationId: req.requestId },
       });
       res.status(204).send();

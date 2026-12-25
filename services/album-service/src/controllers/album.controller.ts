@@ -149,6 +149,11 @@ export const albumController = {
         bearerToken: getBearerToken(req),
         requestId: req.requestId,
         context: { correlationId: req.requestId },
+        access: {
+          bearerToken: extractOptionalBearerToken(req),
+          shareToken: extractShareToken(req),
+          requestId: req.requestId,
+        },
       });
       res.status(201).json({ data: membership });
     } catch (error) {

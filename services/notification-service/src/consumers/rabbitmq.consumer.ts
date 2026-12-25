@@ -42,6 +42,8 @@ export class NotificationConsumer {
   private channel: AmqpChannel | null = null;
   private consumerTags: string[] = [];
   private stopping = false;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectAttempt = 0;
   private inFlight = 0;
 
   isReady(): boolean {
@@ -58,10 +60,26 @@ export class NotificationConsumer {
     });
     conn.on('close', () => {
       this.channel = null;
+      this.connection = null;
       if (!this.stopping) {
-        logger.warn('RabbitMQ connection closed unexpectedly');
+        logger.warn('RabbitMQ connection closed unexpectedly; scheduling reconnect');
+        this.scheduleReconnect();
       }
     });
+
+    ch.on('error', (error: Error) => {
+      logger.warn('RabbitMQ channel error', { reason: error.message });
+    });
+    ch.on('close', () => {
+      if (this.channel === ch) {
+        this.channel = null;
+      }
+      if (!this.stopping) {
+        logger.warn('RabbitMQ channel closed unexpectedly');
+      }
+    });
+
+    this.reconnectAttempt = 0;
 
     await ch.assertExchange(config.RABBITMQ_NOTIFICATION_EXCHANGE, 'topic', { durable: true });
     await ch.prefetch(config.CONSUMER_PREFETCH);
@@ -182,8 +200,35 @@ export class NotificationConsumer {
     });
   }
 
+  scheduleReconnect(): void {
+    if (this.stopping || this.reconnectTimer) {
+      return;
+    }
+    this.reconnectAttempt += 1;
+    const delayMs = computeRetryDelayMs(this.reconnectAttempt, {
+      baseMs: config.CONSUMER_RETRY_BASE_MS,
+      maxMs: 30_000,
+    });
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.stopping) return;
+      void this.start().catch((error) => {
+        logger.warn('RabbitMQ reconnect attempt failed', {
+          attempt: this.reconnectAttempt,
+          reason: error instanceof Error ? error.message : 'unknown',
+        });
+        this.scheduleReconnect();
+      });
+    }, delayMs);
+    this.reconnectTimer.unref?.();
+  }
+
   async stop(timeoutMs = 15_000): Promise<void> {
     this.stopping = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     const ch = this.channel;
     const conn = this.connection;
     if (ch) {

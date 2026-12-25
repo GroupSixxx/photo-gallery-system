@@ -7,14 +7,23 @@ export {
   type ListMediaParams,
   type MediaItemDto,
   type MediaListResponse,
+  type MediaPermission,
   type MediaStatus,
   type MediaVariantDto,
   type MediaVariantName,
+  type UpdateMediaInput,
+  type UpdateMediaOptions,
 } from './api/mediaApi';
-export { useDeleteMedia, useMediaDetail, useMediaList } from './hooks/useMedia';
+export {
+  useDeleteMedia,
+  useMediaDetail,
+  useMediaList,
+  useUpdateMedia,
+} from './hooks/useMedia';
 export { useMediaBlobUrl } from './hooks/useMediaBlobUrl';
 export { AuthMediaImage, type AuthMediaImageProps } from './components/AuthMediaImage';
 export { MediaCard, type MediaCardProps } from './components/MediaCard';
+export { MediaEditDialog, type MediaEditDialogProps } from './components/MediaEditDialog';
 export {
   MediaLightbox,
   type LightboxItem,

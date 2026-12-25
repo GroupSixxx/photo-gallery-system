@@ -28,7 +28,7 @@ export function createApp(): express.Express {
         }
         callback(null, false);
       },
-      methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: [
         'Authorization',
         'Content-Type',

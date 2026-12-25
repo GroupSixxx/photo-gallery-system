@@ -170,17 +170,22 @@ export class OutboxDispatcher {
     });
     result.claimed = rows.length;
 
-    if (rows.length > 0) {
-      let brokerReady = true;
-      try {
-        await this.publisher.ensureConnected();
-      } catch (error) {
-        brokerReady = false;
+    // Ensure the publisher connection is maintained even when the outbox is
+    // empty, so readiness reflects broker availability and recovers after an
+    // outage without waiting for the next domain event.
+    let brokerReady = true;
+    try {
+      await this.publisher.ensureConnected();
+    } catch (error) {
+      brokerReady = false;
+      if (rows.length > 0) {
         logger.warn('Outbox broker unavailable; deferring batch', {
           reason: sanitizeErrorMessage(error),
         });
       }
+    }
 
+    if (rows.length > 0) {
       for (const row of rows) {
         if (this.stopping || !brokerReady) {
           const lockToken = row.lockToken;

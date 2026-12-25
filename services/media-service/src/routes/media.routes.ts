@@ -4,6 +4,7 @@ import {
   getMediaContentController,
   getMediaController,
   listMediaController,
+  updateMediaController,
   uploadMediaController,
 } from '../controllers/media.controller';
 import { authenticate, optionalAuthenticate } from '../middleware/authenticate';
@@ -15,6 +16,7 @@ export const mediaRouter = Router();
 mediaRouter.post('/', authenticate, uploadSingleImage, uploadMediaController);
 mediaRouter.get('/', authenticate, listMediaController);
 mediaRouter.delete('/:mediaId', authenticate, deleteMediaController);
+mediaRouter.patch('/:mediaId', authenticate, updateMediaController);
 
 // Single-item read/content routes allow optional public share-token authorization (D-07).
 mediaRouter.get('/:mediaId', optionalAuthenticate, getMediaController);

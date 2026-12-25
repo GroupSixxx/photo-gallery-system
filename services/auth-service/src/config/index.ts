@@ -92,6 +92,13 @@ const configSchema = z.object({
 
   // Comma-separated list of allowed browser origins.
   CORS_ORIGINS: z.string().default('http://localhost:3000'),
+
+  // Optional shared internal service token for internal-only lookups (D-16 v1 baseline).
+  // When unset, internal endpoints fail closed with 503 SERVICE_UNAVAILABLE.
+  INTERNAL_SERVICE_TOKEN: z
+    .string()
+    .min(32, 'INTERNAL_SERVICE_TOKEN must be at least 32 characters')
+    .optional(),
 }).superRefine((data, ctx) => {
   if (data.OUTBOX_RETRY_MAX_MS < data.OUTBOX_RETRY_BASE_MS) {
     ctx.addIssue({

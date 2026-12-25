@@ -42,6 +42,7 @@ export interface CreateCommentServiceInput {
   authorId: string;
   bearerToken: string;
   shareToken?: string;
+  shareAlbumId?: string;
   targetType: CommentTargetType;
   targetId: string;
   parentId: string | null;
@@ -52,6 +53,7 @@ export interface CreateCommentServiceInput {
 export interface ListCommentsServiceInput {
   bearerToken: string;
   shareToken?: string;
+  shareAlbumId?: string;
   targetType: CommentTargetType;
   targetId: string;
   parentId?: string;
@@ -67,6 +69,8 @@ export interface UpdateCommentServiceInput {
   commentId: string;
   callerId: string;
   bearerToken: string;
+  shareToken?: string;
+  shareAlbumId?: string;
   content: string;
   context?: EventContext;
 }
@@ -75,6 +79,8 @@ export interface DeleteCommentServiceInput {
   commentId: string;
   callerId: string;
   bearerToken: string;
+  shareToken?: string;
+  shareAlbumId?: string;
   context?: EventContext;
 }
 
@@ -171,6 +177,7 @@ export class CommentService {
       targetId: input.targetId,
       bearerToken: input.bearerToken,
       shareToken: input.shareToken,
+      shareAlbumId: input.shareAlbumId,
       requestId: input.context?.correlationId,
     });
 
@@ -188,6 +195,7 @@ export class CommentService {
         targetId: input.targetId,
         bearerToken: input.bearerToken,
         shareToken: input.shareToken,
+        shareAlbumId: input.shareAlbumId,
         requestId: input.context?.correlationId,
       });
       if (!allowed) {
@@ -273,6 +281,7 @@ export class CommentService {
       targetId: input.targetId,
       bearerToken: input.bearerToken,
       shareToken: input.shareToken,
+      shareAlbumId: input.shareAlbumId,
       requestId: input.requestId,
     });
 
@@ -297,6 +306,8 @@ export class CommentService {
   async getComment(input: {
     commentId: string;
     bearerToken: string;
+    shareToken?: string;
+    shareAlbumId?: string;
     requestId?: string;
   }): Promise<CommentDto> {
     const comment = await this.comments.findActiveById(input.commentId);
@@ -308,6 +319,8 @@ export class CommentService {
       targetType: comment.targetType,
       targetId: comment.targetId,
       bearerToken: input.bearerToken,
+      shareToken: input.shareToken,
+      shareAlbumId: input.shareAlbumId,
       requestId: input.requestId,
     });
 
@@ -324,6 +337,8 @@ export class CommentService {
       targetType: existing.targetType,
       targetId: existing.targetId,
       bearerToken: input.bearerToken,
+      shareToken: input.shareToken,
+      shareAlbumId: input.shareAlbumId,
       requestId: input.context?.correlationId,
     });
 
@@ -400,6 +415,8 @@ export class CommentService {
       targetType: existing.targetType,
       targetId: existing.targetId,
       bearerToken: input.bearerToken,
+      shareToken: input.shareToken,
+      shareAlbumId: input.shareAlbumId,
       requestId: input.context?.correlationId,
     });
 

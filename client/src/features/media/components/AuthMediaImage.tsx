@@ -13,6 +13,7 @@ export interface AuthMediaImageProps {
   shareAlbumId?: string;
   className?: string;
   imgClassName?: string;
+  allowRetry?: boolean;
 }
 
 export function AuthMediaImage({
@@ -24,12 +25,13 @@ export function AuthMediaImage({
   shareAlbumId,
   className,
   imgClassName,
+  allowRetry = false,
 }: AuthMediaImageProps): React.JSX.Element {
   const isWaitingForProcessing = status === 'PENDING' || status === 'PROCESSING';
   const isFailed = status === 'FAILED';
   const shouldFetch = !isWaitingForProcessing && !isFailed;
 
-  const { objectUrl, isLoading, error } = useMediaBlobUrl({
+  const { objectUrl, isLoading, error, retry } = useMediaBlobUrl({
     mediaId,
     variant: status === 'READY' ? variant : variant,
     shareToken,
@@ -82,7 +84,7 @@ export function AuthMediaImage({
   if (error || !objectUrl) {
     return (
       <div
-        role="img"
+        role="status"
         aria-label={`${alt} unavailable`}
         className={cn(
           'flex h-full w-full flex-col items-center justify-center gap-1.5 bg-slate-100 p-4 text-center text-slate-500',
@@ -90,7 +92,20 @@ export function AuthMediaImage({
         )}
       >
         <ImageOff className="h-5 w-5" aria-hidden="true" />
-        <span className="text-xs">Image unavailable</span>
+        <span className="text-sm font-medium">Image unavailable</span>
+        <span className="text-xs">This image could not be loaded.</span>
+        {allowRetry ? (
+          <button
+            type="button"
+            className="rounded-md border border-slate-300 px-3 py-1 text-xs font-medium hover:bg-slate-200 focus-visible:ring-2 focus-visible:ring-brand-500"
+            onClick={(event) => {
+              event.stopPropagation();
+              retry();
+            }}
+          >
+            Retry image
+          </button>
+        ) : null}
       </div>
     );
   }

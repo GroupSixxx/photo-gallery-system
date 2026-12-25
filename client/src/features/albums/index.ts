@@ -2,6 +2,8 @@ export {
   albumQueryKeys,
   albumsApi,
   type AlbumDto,
+  type AlbumMutationOptions,
+  type AlbumPermission,
   type AlbumListResponse,
   type AlbumMediaDto,
   type AlbumMediaListResponse,

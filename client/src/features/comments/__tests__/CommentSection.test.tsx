@@ -126,4 +126,63 @@ describe('CommentSection', () => {
       content: 'Great shot!',
     });
   });
+
+  it('forwards share token and shared album context headers when viewing and posting comments', async () => {
+    const user = userEvent.setup();
+    const albumId = '33333333-3333-4333-8333-333333333333';
+    const shareToken = 'shared-album-token-1234567890';
+    const seenHeaders: Array<{ shareToken: string | null; shareAlbumId: string | null }> = [];
+
+    server.use(
+      http.get('*/api/v1/comments', ({ request }) => {
+        seenHeaders.push({
+          shareToken: request.headers.get('x-share-token'),
+          shareAlbumId: request.headers.get('x-share-album-id'),
+        });
+        return HttpResponse.json({
+          data: [],
+          meta: { page: 1, pageSize: 10, total: 0, totalPages: 0 },
+        });
+      }),
+      http.post('*/api/v1/comments', ({ request }) => {
+        seenHeaders.push({
+          shareToken: request.headers.get('x-share-token'),
+          shareAlbumId: request.headers.get('x-share-album-id'),
+        });
+        return HttpResponse.json(
+          {
+            data: {
+              commentId: 'c-shared',
+              targetType: 'MEDIA',
+              targetId,
+              authorId: 'user-owner',
+              parentId: null,
+              content: 'Shared comment',
+              createdAt: '2026-12-21T00:00:00.000Z',
+              updatedAt: '2026-12-21T00:00:00.000Z',
+            },
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    renderWithProviders(
+      <CommentSection
+        targetType="MEDIA"
+        targetId={targetId}
+        shareToken={shareToken}
+        shareAlbumId={albumId}
+      />,
+    );
+
+    await screen.findByText('No comments yet');
+    await user.type(screen.getByLabelText(/add a comment/i), 'Shared comment');
+    await user.click(screen.getByRole('button', { name: /post comment/i }));
+    expect(await screen.findByText('Comment posted')).toBeInTheDocument();
+
+    expect(seenHeaders.length).toBeGreaterThanOrEqual(2);
+    expect(seenHeaders[0]).toEqual({ shareToken, shareAlbumId: albumId });
+    expect(seenHeaders[1]).toEqual({ shareToken, shareAlbumId: albumId });
+  });
 });

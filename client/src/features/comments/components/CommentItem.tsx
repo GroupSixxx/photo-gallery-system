@@ -30,6 +30,8 @@ export interface CommentItemProps {
   targetId: string;
   readOnly?: boolean;
   isReply?: boolean;
+  shareToken?: string;
+  shareAlbumId?: string;
 }
 
 function useAuthorDisplayName(authorId: string): string {
@@ -59,6 +61,8 @@ export function CommentItem({
   targetId,
   readOnly = false,
   isReply = false,
+  shareToken,
+  shareAlbumId,
 }: CommentItemProps): React.JSX.Element {
   const { user, isAuthenticated } = useAuth();
   const { toast } = useToast();
@@ -92,6 +96,8 @@ export function CommentItem({
       pageSize: 50,
       sortBy: 'createdAt',
       sortOrder: 'asc',
+      ...(shareToken ? { shareToken } : {}),
+      ...(shareAlbumId ? { shareAlbumId } : {}),
     }),
     queryFn: () =>
       commentsApi.list({
@@ -102,12 +108,15 @@ export function CommentItem({
         pageSize: 50,
         sortBy: 'createdAt',
         sortOrder: 'asc',
+        shareToken,
+        shareAlbumId,
       }),
     enabled: !isReply && showReplies && isAuthenticated,
   });
 
   const updateMutation = useMutation({
-    mutationFn: (content: string) => commentsApi.update(comment.commentId, content),
+    mutationFn: (content: string) =>
+      commentsApi.update(comment.commentId, content, shareToken, shareAlbumId),
     onSuccess: () => {
       setIsEditing(false);
       void queryClient.invalidateQueries({ queryKey: commentQueryKeys.all });
@@ -123,7 +132,7 @@ export function CommentItem({
   });
 
   const deleteMutation = useMutation({
-    mutationFn: () => commentsApi.remove(comment.commentId),
+    mutationFn: () => commentsApi.remove(comment.commentId, shareToken, shareAlbumId),
     onSuccess: () => {
       setDeleteOpen(false);
       void queryClient.invalidateQueries({ queryKey: commentQueryKeys.all });
@@ -146,6 +155,8 @@ export function CommentItem({
         targetId,
         content,
         parentId: comment.commentId,
+        shareToken,
+        shareAlbumId,
       }),
     onSuccess: () => {
       replyForm.reset({ content: '' });
@@ -327,6 +338,8 @@ export function CommentItem({
                   targetId={targetId}
                   readOnly={readOnly}
                   isReply
+                  shareToken={shareToken}
+                  shareAlbumId={shareAlbumId}
                 />
               ))}
             </ul>

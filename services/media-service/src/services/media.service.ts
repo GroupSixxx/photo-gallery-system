@@ -20,6 +20,8 @@ import {
 } from '../utils/object-keys';
 import type { ProcessingResultInput } from '../validators/media.validators';
 
+export type MediaPermission = 'VIEW' | 'COMMENT' | 'EDIT';
+
 export interface MediaVariantDto {
   variant: string;
   mimeType: string;
@@ -43,9 +45,13 @@ export interface MediaItemDto {
   processedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  effectivePermission?: MediaPermission;
 }
 
-export function toMediaItemDto(item: MediaItemWithVariants): MediaItemDto {
+export function toMediaItemDto(
+  item: MediaItemWithVariants,
+  effectivePermission?: MediaPermission,
+): MediaItemDto {
   return {
     mediaId: item.id,
     ownerId: item.ownerId,
@@ -67,6 +73,7 @@ export function toMediaItemDto(item: MediaItemWithVariants): MediaItemDto {
     processedAt: item.processedAt ? item.processedAt.toISOString() : null,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
+    ...(effectivePermission !== undefined ? { effectivePermission } : {}),
   };
 }
 
@@ -204,13 +211,125 @@ export class MediaService {
     });
 
     return {
-      data: items.map(toMediaItemDto),
+      data: items.map((item) => toMediaItemDto(item)),
       meta: {
         page: input.page,
         limit: input.limit,
         total,
         totalPages: total === 0 ? 0 : Math.ceil(total / input.limit),
       },
+    };
+  }
+
+  private async checkMediaShare(
+    input: {
+      mediaId: string;
+      actorUserId?: string | null;
+      bearerToken?: string;
+      shareToken?: string;
+      requestId?: string;
+    },
+    requiredPermission: MediaPermission,
+  ): Promise<{ allowed: boolean; effectivePermission: MediaPermission | null }> {
+    if (this.sharingClient.checkMediaAccess) {
+      return this.sharingClient.checkMediaAccess({ ...input, requiredPermission });
+    }
+    if (requiredPermission !== 'VIEW') {
+      return { allowed: false, effectivePermission: null };
+    }
+    const allowed = this.sharingClient.canViewMedia
+      ? await this.sharingClient.canViewMedia(input)
+      : false;
+    return { allowed, effectivePermission: allowed ? 'VIEW' : null };
+  }
+
+  private async checkAlbumShare(
+    input: {
+      albumId: string;
+      actorUserId?: string | null;
+      bearerToken?: string;
+      shareToken?: string;
+      requestId?: string;
+    },
+    requiredPermission: MediaPermission,
+  ): Promise<{ allowed: boolean; effectivePermission: MediaPermission | null }> {
+    if (this.sharingClient.checkAlbumAccess) {
+      return this.sharingClient.checkAlbumAccess({ ...input, requiredPermission });
+    }
+    if (requiredPermission !== 'VIEW') {
+      return { allowed: false, effectivePermission: null };
+    }
+    const allowed = this.sharingClient.canViewAlbum
+      ? await this.sharingClient.canViewAlbum(input)
+      : false;
+    return { allowed, effectivePermission: allowed ? 'VIEW' : null };
+  }
+
+  private async resolveMediaAccess(input: {
+    mediaId: string;
+    callerId: string | null;
+    bearerToken?: string;
+    shareToken?: string;
+    shareAlbumId?: string;
+    requestId?: string;
+  }): Promise<{ item: MediaItemWithVariants; effectivePermission: MediaPermission }> {
+    if (!input.callerId && !input.shareToken) {
+      throw Errors.unauthenticated();
+    }
+
+    const item = await this.repository.findActiveById(input.mediaId);
+    if (!item) {
+      throw Errors.notFound();
+    }
+
+    if (input.callerId && item.ownerId === input.callerId) {
+      return { item, effectivePermission: 'EDIT' };
+    }
+
+    let access = await this.checkMediaShare(
+      {
+        mediaId: item.id,
+        actorUserId: input.callerId,
+        bearerToken: input.bearerToken,
+        shareToken: input.shareToken,
+        requestId: input.requestId,
+      },
+      'VIEW',
+    );
+
+    if (!access.allowed && input.shareAlbumId) {
+      const [albumAccess, inAlbum] = await Promise.all([
+        this.checkAlbumShare(
+          {
+            albumId: input.shareAlbumId,
+            actorUserId: input.callerId,
+            bearerToken: input.bearerToken,
+            shareToken: input.shareToken,
+            requestId: input.requestId,
+          },
+          'VIEW',
+        ),
+        this.albumClient.isMediaInAlbum({
+          albumId: input.shareAlbumId,
+          mediaId: item.id,
+          requestId: input.requestId,
+        }),
+      ]);
+      if (albumAccess.allowed && inAlbum) {
+        access = {
+          allowed: true,
+          effectivePermission: albumAccess.effectivePermission ?? 'VIEW',
+        };
+      }
+    }
+
+    if (!access.allowed) {
+      throw input.callerId ? Errors.forbidden() : Errors.unauthenticated();
+    }
+
+    return {
+      item,
+      effectivePermission: access.effectivePermission ?? 'VIEW',
     };
   }
 
@@ -222,47 +341,7 @@ export class MediaService {
     shareAlbumId?: string;
     requestId?: string;
   }): Promise<MediaItemWithVariants> {
-    if (!input.callerId && !input.shareToken) {
-      throw Errors.unauthenticated();
-    }
-
-    const item = await this.repository.findActiveById(input.mediaId);
-    if (!item) {
-      throw Errors.notFound();
-    }
-
-    if (!input.callerId || item.ownerId !== input.callerId) {
-      let allowed = await this.sharingClient.canViewMedia({
-        mediaId: item.id,
-        actorUserId: input.callerId,
-        bearerToken: input.bearerToken,
-        shareToken: input.shareToken,
-        requestId: input.requestId,
-      });
-
-      if (!allowed && input.shareAlbumId) {
-        const [canViewAlbum, inAlbum] = await Promise.all([
-          this.sharingClient.canViewAlbum({
-            albumId: input.shareAlbumId,
-            actorUserId: input.callerId,
-            bearerToken: input.bearerToken,
-            shareToken: input.shareToken,
-            requestId: input.requestId,
-          }),
-          this.albumClient.isMediaInAlbum({
-            albumId: input.shareAlbumId,
-            mediaId: item.id,
-            requestId: input.requestId,
-          }),
-        ]);
-        allowed = canViewAlbum && inAlbum;
-      }
-
-      if (!allowed) {
-        throw input.callerId ? Errors.forbidden() : Errors.unauthenticated();
-      }
-    }
-
+    const { item } = await this.resolveMediaAccess(input);
     return item;
   }
 
@@ -274,8 +353,73 @@ export class MediaService {
     shareAlbumId?: string;
     requestId?: string;
   }): Promise<MediaItemDto> {
-    const item = await this.getAuthorizedMedia(input);
-    return toMediaItemDto(item);
+    const { item, effectivePermission } = await this.resolveMediaAccess(input);
+    return toMediaItemDto(item, effectivePermission);
+  }
+
+  async updateMediaMetadata(input: {
+    mediaId: string;
+    callerId: string;
+    bearerToken?: string;
+    shareToken?: string;
+    shareAlbumId?: string;
+    requestId?: string;
+    originalFilename: string;
+  }): Promise<MediaItemDto> {
+    const existing = await this.repository.findActiveById(input.mediaId);
+    if (!existing) {
+      throw Errors.notFound();
+    }
+
+    let allowed = existing.ownerId === input.callerId;
+    if (!allowed) {
+      const directAccess = await this.checkMediaShare(
+        {
+          mediaId: existing.id,
+          actorUserId: input.callerId,
+          bearerToken: input.bearerToken,
+          shareToken: input.shareToken,
+          requestId: input.requestId,
+        },
+        'EDIT',
+      );
+      allowed = directAccess.allowed;
+
+      if (!allowed && input.shareAlbumId) {
+        const [albumAccess, inAlbum] = await Promise.all([
+          this.checkAlbumShare(
+            {
+              albumId: input.shareAlbumId,
+              actorUserId: input.callerId,
+              bearerToken: input.bearerToken,
+              shareToken: input.shareToken,
+              requestId: input.requestId,
+            },
+            'EDIT',
+          ),
+          this.albumClient.isMediaInAlbum({
+            albumId: input.shareAlbumId,
+            mediaId: existing.id,
+            requestId: input.requestId,
+          }),
+        ]);
+        allowed = albumAccess.allowed && inAlbum;
+      }
+    }
+
+    if (!allowed) {
+      throw Errors.forbidden('You do not have permission to edit this media item.');
+    }
+
+    const sanitizedFilename = sanitizeDisplayFilename(input.originalFilename);
+    const updated = await this.repository.updateOriginalFilename(
+      existing.id,
+      sanitizedFilename,
+    );
+    if (!updated) {
+      throw Errors.notFound();
+    }
+    return toMediaItemDto(updated, 'EDIT');
   }
 
   async getMediaContent(input: {
@@ -292,7 +436,7 @@ export class MediaService {
     contentLength: number;
     filename: string;
   }> {
-    const item = await this.getAuthorizedMedia(input);
+    const { item } = await this.resolveMediaAccess(input);
 
     let objectKey = item.originalObjectKey;
     let mimeType = item.mimeType;

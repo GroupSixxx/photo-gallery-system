@@ -320,4 +320,52 @@ describe('Comment REST API (integration)', () => {
     expect(listMediaRes.body.data).toHaveLength(1);
     expect(listMediaRes.body.data[0].targetId).toBe(mediaId);
   });
+
+  it('forwards X-Share-Token and X-Share-Album-Id when validating shared media comments across all endpoints', async () => {
+    const ownerId = randomUUID();
+    const mediaId = randomUUID();
+    const albumId = randomUUID();
+    const token = signTestAccessToken({ sub: ownerId });
+    const shareToken = 'share-album-token-1234567890';
+    stub.allowMedia(mediaId, ownerId, 'READY');
+
+    const created = await request(app)
+      .post('/api/v1/comments')
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Share-Token', shareToken)
+      .set('X-Share-Album-Id', albumId)
+      .send({ targetType: 'MEDIA', targetId: mediaId, content: 'Shared album photo' });
+    expect(created.status).toBe(201);
+    const commentId = created.body.data.commentId as string;
+    expect(stub.requests[0]).toMatchObject({
+      path: `/api/v1/media-items/${mediaId}`,
+      shareToken,
+      shareAlbumId: albumId,
+    });
+
+    const listed = await request(app)
+      .get(`/api/v1/comments?targetType=MEDIA&targetId=${mediaId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Share-Token', shareToken)
+      .set('X-Share-Album-Id', albumId);
+    expect(listed.status).toBe(200);
+    expect(stub.requests[1]).toMatchObject({ shareToken, shareAlbumId: albumId });
+
+    const updated = await request(app)
+      .patch(`/api/v1/comments/${commentId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Share-Token', shareToken)
+      .set('X-Share-Album-Id', albumId)
+      .send({ content: 'Updated shared album photo comment' });
+    expect(updated.status).toBe(200);
+    expect(stub.requests[2]).toMatchObject({ shareToken, shareAlbumId: albumId });
+
+    const deleted = await request(app)
+      .delete(`/api/v1/comments/${commentId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Share-Token', shareToken)
+      .set('X-Share-Album-Id', albumId);
+    expect(deleted.status).toBe(204);
+    expect(stub.requests[3]).toMatchObject({ shareToken, shareAlbumId: albumId });
+  });
 });

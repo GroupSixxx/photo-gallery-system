@@ -17,9 +17,11 @@ export class TargetServicesStub {
   private readonly server = createServer((req, res) => void this.handle(req, res));
   private readonly albumHandlers = new Map<string, StubTargetResponse>();
   private readonly mediaHandlers = new Map<string, StubTargetResponse>();
+  private readonly emailHandlers = new Map<string, StubTargetResponse>();
   readonly requests: CapturedTargetRequest[] = [];
   albumBaseUrl = '';
   mediaBaseUrl = '';
+  authBaseUrl = '';
 
   async start(): Promise<void> {
     await new Promise<void>((resolve) => {
@@ -32,6 +34,7 @@ export class TargetServicesStub {
     const base = `http://127.0.0.1:${address.port}`;
     this.albumBaseUrl = base;
     this.mediaBaseUrl = base;
+    this.authBaseUrl = base;
   }
 
   async stop(): Promise<void> {
@@ -43,6 +46,7 @@ export class TargetServicesStub {
   reset(): void {
     this.albumHandlers.clear();
     this.mediaHandlers.clear();
+    this.emailHandlers.clear();
     this.requests.length = 0;
   }
 
@@ -64,6 +68,14 @@ export class TargetServicesStub {
     });
   }
 
+  allowEmail(email: string, userId: string): void {
+    const normalized = email.trim().toLowerCase();
+    this.emailHandlers.set(normalized, {
+      status: 200,
+      body: { data: { userId, email: normalized } },
+    });
+  }
+
   setMediaResponse(mediaId: string, response: StubTargetResponse): void {
     this.mediaHandlers.set(mediaId.toLowerCase(), response);
   }
@@ -81,6 +93,27 @@ export class TargetServicesStub {
       authorization: headerValue('authorization'),
       requestId: headerValue('x-request-id'),
     });
+
+    if (path === '/internal/v1/users/lookup-by-email' && req.method === 'POST') {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) {
+        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+      }
+      let email = '';
+      try {
+        email = String((JSON.parse(Buffer.concat(chunks).toString('utf8')) as { email?: unknown }).email ?? '')
+          .trim()
+          .toLowerCase();
+      } catch {
+        email = '';
+      }
+      const entry = this.emailHandlers.get(email) ?? {
+        status: 404,
+        body: { error: { code: 'NOT_FOUND', message: 'No user was found with that email address.' } },
+      };
+      await this.send(res, entry);
+      return;
+    }
 
     const albumMatch = path.match(/^\/api\/v1\/albums\/([^/?]+)$/);
     if (albumMatch) {

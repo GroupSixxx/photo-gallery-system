@@ -12,6 +12,7 @@ export interface ShareDto {
   resourceId: string;
   ownerId: string;
   recipientUserId: string | null;
+  recipientEmail: string | null;
   permission: SharePermission;
   isPublic: boolean;
   expiresAt: string | null;
@@ -60,7 +61,7 @@ export interface CreateShareInput {
   resourceId: string;
   permission: SharePermission;
   isPublic: boolean;
-  recipientUserId?: string | null;
+  recipientEmail?: string | null;
   expiresAt?: string | null;
 }
 
@@ -77,8 +78,8 @@ export const sharingApi = {
       permission: input.permission,
       isPublic: input.isPublic,
     };
-    if (!input.isPublic && input.recipientUserId) {
-      body.recipientUserId = input.recipientUserId;
+    if (!input.isPublic && input.recipientEmail) {
+      body.recipientEmail = input.recipientEmail;
     }
     if (input.expiresAt !== undefined) {
       body.expiresAt = input.expiresAt;
