@@ -14,8 +14,8 @@ import {
 import { formatBytes } from '@/shared/lib/format';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui';
 import type { StorageBreakdownDto } from '../api/reportingApi';
+import { chartTheme } from './chartTheme';
 
-const CHART_COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#dc2626', '#475569'];
 
 export function StorageCharts({
   storage,
@@ -54,17 +54,18 @@ export function StorageCharts({
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={mimeData} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#475569' }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
+                  <XAxis dataKey="label" tick={{ fontSize: 12, fill: chartTheme.text }} />
                   <YAxis
-                    tick={{ fontSize: 12, fill: '#475569' }}
+                    tick={{ fontSize: 12, fill: chartTheme.text }}
                     tickFormatter={(val: number) => formatBytes(val, 0)}
                     width={72}
                   />
                   <Tooltip
+                    contentStyle={chartTheme.tooltip}
                     formatter={(value) => [formatBytes(Number(value ?? 0)), 'Original size']}
                   />
-                  <Bar dataKey="bytes" name="Original storage" fill="#2563eb" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="bytes" name="Original storage" fill={chartTheme.blue} radius={[10, 10, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -95,17 +96,17 @@ export function StorageCharts({
                     cx="50%"
                     cy="50%"
                     outerRadius={80}
-                    label
+                    label={{ fill: chartTheme.text, fontSize: 12 }}
                   >
                     {statusData.map((entry, idx) => (
                       <Cell
                         key={entry.name}
-                        fill={CHART_COLORS[idx % CHART_COLORS.length]}
+                        fill={chartTheme.palette[idx % chartTheme.palette.length]}
                       />
                     ))}
                   </Pie>
-                  <Tooltip />
-                  <Legend />
+                  <Tooltip contentStyle={chartTheme.tooltip} />
+                  <Legend wrapperStyle={{ color: chartTheme.text, fontSize: 12 }} />
                 </PieChart>
               </ResponsiveContainer>
             </div>

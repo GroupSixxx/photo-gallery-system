@@ -26,6 +26,7 @@ import {
   Skeleton,
 } from '@/shared/ui';
 import { reportingApi, reportingQueryKeys } from '../api/reportingApi';
+import { chartTheme } from './chartTheme';
 
 const PAGE_SIZE = 30;
 
@@ -138,16 +139,16 @@ export function ActivitySection(): React.JSX.Element {
             <div className="h-56 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={dailyTotals} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="date" tick={{ fontSize: 12, fill: '#475569' }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#475569' }} />
-                  <Tooltip />
-                  <Bar dataKey="count" name="Events" fill="#059669" radius={[6, 6, 0, 0]} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
+                  <XAxis dataKey="date" tick={{ fontSize: 12, fill: chartTheme.text }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: chartTheme.text }} />
+                  <Tooltip contentStyle={chartTheme.tooltip} />
+                  <Bar dataKey="count" name="Events" fill={chartTheme.green} radius={[10, 10, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
 
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <div className="overflow-x-auto rounded-2xl border border-gallery-border">
               <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
                 <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <tr>

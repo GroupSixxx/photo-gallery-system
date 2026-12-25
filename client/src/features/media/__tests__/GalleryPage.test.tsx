@@ -6,6 +6,8 @@ import { GalleryPage } from '../pages/GalleryPage';
 import { validateUploadFile } from '../api/mediaApi';
 import { renderWithProviders } from '@/test/renderWithProviders';
 import { server } from '@/test/server';
+import { tokenStore } from '@/shared/auth';
+import { waitFor } from '@testing-library/react';
 
 const sampleMedia = {
   mediaId: '11111111-1111-4111-8111-111111111111',
@@ -44,7 +46,34 @@ describe('GalleryPage', () => {
   });
 
   afterEach(() => {
+    tokenStore.clearTokens();
     vi.restoreAllMocks();
+  });
+
+  it('confirms deletion of an owned photo from the gallery', async () => {
+    const user = userEvent.setup();
+    let deleted = false;
+    tokenStore.setTokens({ accessToken: 'test-access', refreshToken: 'test-refresh' });
+    server.use(
+      http.get('*/api/v1/auth/me', () => HttpResponse.json({ user: {
+        id: 'user-1', email: 'user@example.com', emailVerified: true,
+        emailVerifiedAt: '2026-12-21T00:00:00Z', accountStatus: 'ACTIVE', createdAt: '2026-12-21T00:00:00Z',
+      } })),
+      http.get('*/api/v1/media-items', () => HttpResponse.json({
+        data: deleted ? [] : [sampleMedia],
+        meta: { page: 1, limit: 20, total: deleted ? 0 : 1, totalPages: deleted ? 0 : 1 },
+      })),
+      http.get('*/api/v1/media-items/:mediaId/content', () => new HttpResponse(new Uint8Array([1]), {
+        headers: { 'Content-Type': 'image/webp' },
+      })),
+      http.delete('*/api/v1/media-items/:mediaId', () => { deleted = true; return new HttpResponse(null, { status: 204 }); }),
+    );
+    renderWithProviders(<GalleryPage />);
+    await user.click(await screen.findByRole('button', { name: 'Delete sunset.jpg' }));
+    expect(deleted).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Delete media' }));
+    await waitFor(() => expect(deleted).toBe(true));
+    expect(await screen.findByText('Your gallery is empty')).toBeInTheDocument();
   });
 
   it('loads media items using limit param and renders cards', async () => {

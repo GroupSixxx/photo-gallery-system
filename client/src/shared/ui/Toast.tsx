@@ -65,7 +65,7 @@ export function ToastProvider({ children }: { children: ReactNode }): React.JSX.
               key={item.id}
               role="status"
               className={cn(
-                'pointer-events-auto flex items-start gap-3 rounded-lg border bg-white px-4 py-3 text-sm shadow-lg',
+                'pointer-events-auto flex items-start gap-3 rounded-2xl border bg-white px-4 py-3 text-sm shadow-gallery',
                 variant === 'success' && 'border-emerald-200',
                 variant === 'error' && 'border-rose-200',
                 variant === 'info' && 'border-slate-200',

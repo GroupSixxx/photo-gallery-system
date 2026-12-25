@@ -203,14 +203,14 @@ export function UploadDropzone({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          'flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors',
+          'flex flex-col items-center justify-center rounded-[2rem] border-2 border-dashed px-6 py-12 text-center transition-colors',
           isDragging
             ? 'border-brand-500 bg-brand-50'
-            : 'border-slate-300 bg-slate-50 hover:border-slate-400',
+            : 'border-brand-200 bg-brand-50/50 hover:border-brand-400',
         )}
       >
         <UploadCloud
-          className={cn('h-10 w-10', isDragging ? 'text-brand-600' : 'text-slate-400')}
+          className={cn('h-16 w-16 rounded-3xl bg-white p-3.5 shadow-gallery', isDragging ? 'text-brand-600' : 'text-brand-700')}
           aria-hidden="true"
         />
         <p className="mt-3 text-sm font-medium text-slate-900">
@@ -256,7 +256,7 @@ export function UploadDropzone({
             ) : null}
           </div>
 
-          <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+          <ul className="divide-y divide-gallery-border overflow-hidden rounded-2xl border border-gallery-border bg-white">
             {items.map((entry) => {
               const isRetryable =
                 (entry.status === 'failed' || entry.status === 'cancelled') &&

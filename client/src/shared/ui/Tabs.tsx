@@ -41,7 +41,7 @@ export function Tabs({
       ref={listRef}
       role="tablist"
       aria-label={ariaLabel}
-      className={cn('flex flex-wrap gap-1 border-b border-slate-200', className)}
+      className={cn('flex flex-wrap gap-2', className)}
     >
       {tabs.map((tab, index) => {
         const selected = tab.id === activeId;
@@ -57,10 +57,10 @@ export function Tabs({
             onClick={() => onChange(tab.id)}
             onKeyDown={(event) => handleKeyDown(event, index)}
             className={cn(
-              '-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors',
+              'inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-sm font-medium transition-colors',
               selected
-                ? 'border-brand-600 text-brand-700'
-                : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800',
+                ? 'border-brand-200 bg-brand-50 text-brand-700'
+                : 'border-gallery-border bg-white text-slate-600 hover:bg-brand-50 hover:text-brand-700',
             )}
           >
             {tab.icon}

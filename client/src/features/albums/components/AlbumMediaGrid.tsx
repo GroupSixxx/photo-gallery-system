@@ -36,7 +36,7 @@ export function AlbumMediaGrid({
         return (
           <article
             key={item.mediaId}
-            className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
+            className="flex flex-col overflow-hidden rounded-[1.75rem] border border-gallery-border bg-white shadow-gallery"
           >
             <button
               type="button"

@@ -22,6 +22,34 @@ const unreadNotification = {
 };
 
 describe('NotificationsPage', () => {
+  it('marks unread notifications across pages as read', async () => {
+    const user = userEvent.setup();
+    const marked = new Set<string>();
+    const items = [unreadNotification, { ...unreadNotification, notificationId: 'n-2' }];
+    server.use(
+      http.get('*/api/v1/notifications', ({ request }) => {
+        const url = new URL(request.url);
+        const page = Number(url.searchParams.get('page') ?? 1);
+        const limit = Number(url.searchParams.get('limit') ?? 10);
+        const unreadOnly = url.searchParams.get('unreadOnly') === 'true';
+        const all = items.map((item) => ({ ...item, readAt: marked.has(item.notificationId) ? '2026-12-22T11:00:00Z' : null }));
+        const matching = unreadOnly ? all.filter((item) => !item.readAt) : all;
+        const paged = limit === 100 ? matching.slice(page - 1, page) : matching.slice(0, limit);
+        return HttpResponse.json({ data: paged, meta: { page, limit, total: matching.length, totalPages: limit === 100 ? matching.length : 1 } });
+      }),
+      http.patch('*/api/v1/notifications/:notificationId/read', ({ params }) => {
+        marked.add(String(params.notificationId));
+        return HttpResponse.json({ data: { ...unreadNotification, readAt: '2026-12-22T11:00:00Z' } });
+      }),
+    );
+    renderWithProviders(<NotificationsPage />);
+    const button = await screen.findByRole('button', { name: /mark all as read/i });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    await waitFor(() => expect(marked).toEqual(new Set(['n-1', 'n-2'])));
+    expect(await screen.findByText('All notifications marked as read')).toBeInTheDocument();
+  });
+
   it('lists notifications and marks one as read', async () => {
     const user = userEvent.setup();
     let markedId: string | null = null;

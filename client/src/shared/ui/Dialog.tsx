@@ -93,14 +93,14 @@ export function Dialog({
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         className={cn(
-          'relative z-10 max-h-[90vh] w-full overflow-y-auto rounded-xl bg-white shadow-xl',
+          'relative z-10 max-h-[90vh] w-full overflow-y-auto rounded-[2rem] bg-white shadow-2xl',
           sizeClasses[size],
           className,
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-gallery-border px-6 py-5">
           <div>
-            <h2 id={titleId} className="text-base font-semibold text-slate-900">
+            <h2 id={titleId} className="text-xl font-semibold tracking-tight text-slate-900">
               {title}
             </h2>
             {description ? (
@@ -113,9 +113,9 @@ export function Dialog({
             <X className="h-4 w-4" aria-hidden="true" />
           </IconButton>
         </div>
-        {children ? <div className="px-5 py-4">{children}</div> : null}
+        {children ? <div className="px-6 py-5">{children}</div> : null}
         {footer ? (
-          <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-5 py-4">
+          <div className="flex items-center justify-end gap-2 border-t border-gallery-border px-6 py-5">
             {footer}
           </div>
         ) : null}

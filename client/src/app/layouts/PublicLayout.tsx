@@ -1,6 +1,5 @@
 import { Suspense } from 'react';
 import { Link, Outlet } from 'react-router-dom';
-import { Camera } from 'lucide-react';
 import { useAuth } from '@/shared/auth';
 import { ROUTES } from '@/shared/lib/routes';
 import { FullPageSpinner } from '@/shared/ui';
@@ -17,9 +16,7 @@ export function PublicLayout(): React.JSX.Element {
             to={ROUTES.gallery}
             className="inline-flex items-center gap-2 text-base font-bold text-slate-900"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-violet-500 text-white">
-              <Camera className="h-4 w-4" aria-hidden="true" />
-            </span>
+            <img src="/favicon.svg" alt="" className="h-10 w-10 shrink-0" />
             Photo Gallery
           </Link>
           <nav aria-label="Account" className="flex items-center gap-2 text-sm">

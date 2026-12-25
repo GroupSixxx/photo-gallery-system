@@ -60,7 +60,7 @@ export function Pagination({
             aria-current={item === safePage ? 'page' : undefined}
             aria-label={`Page ${item}`}
             className={cn(
-              'h-8 min-w-8 rounded-lg px-2 text-sm font-medium transition-colors',
+              'h-9 min-w-9 rounded-full px-2 text-sm font-medium transition-colors',
               item === safePage
                 ? 'bg-brand-600 text-white'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',

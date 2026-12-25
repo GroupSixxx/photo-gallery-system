@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Images, RefreshCw, Upload } from 'lucide-react';
 import { getErrorMessage } from '@/shared/types/api';
+import { useAuth } from '@/shared/auth';
 import {
   Button,
+  ConfirmDialog,
   Dialog,
   EmptyState,
   ErrorState,
@@ -11,12 +13,13 @@ import {
   Pagination,
   SkeletonCard,
   Tabs,
+  useToast,
 } from '@/shared/ui';
-import { mediaQueryKeys, type MediaStatus } from '../api/mediaApi';
+import { mediaQueryKeys, type MediaItemDto, type MediaStatus } from '../api/mediaApi';
 import { MediaCard } from '../components/MediaCard';
 import { MediaLightbox } from '../components/MediaLightbox';
 import { UploadDropzone } from '../components/UploadDropzone';
-import { useMediaList } from '../hooks/useMedia';
+import { useDeleteMedia, useMediaList } from '../hooks/useMedia';
 
 const PAGE_SIZE = 20;
 
@@ -35,6 +38,10 @@ export function GalleryPage(): React.JSX.Element {
   const [page, setPage] = useState(1);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MediaItemDto | null>(null);
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const deleteMutation = useDeleteMedia();
   const queryClient = useQueryClient();
 
   const statusFilter: MediaStatus | undefined =
@@ -59,9 +66,22 @@ export function GalleryPage(): React.JSX.Element {
     void queryClient.invalidateQueries({ queryKey: ['reporting'] });
   }
 
+  function handleDelete(): void {
+    if (!deleteTarget) return;
+    deleteMutation.mutate(deleteTarget.mediaId, {
+      onSuccess: () => {
+        setDeleteTarget(null);
+        if (items.length === 1 && page > 1) setPage(page - 1);
+        toast({ title: 'Media deleted', variant: 'success' });
+      },
+      onError: (error) => toast({ title: 'Could not delete media', description: getErrorMessage(error), variant: 'error' }),
+    });
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
+        className="gallery-intro rounded-[2rem] border border-brand-100 p-6 sm:p-8"
         title="Gallery"
         description="Upload, preview, and manage your photos."
         actions={
@@ -136,6 +156,7 @@ export function GalleryPage(): React.JSX.Element {
                 key={item.mediaId}
                 media={item}
                 onPreview={() => setLightboxIndex(index)}
+                onDelete={user?.id === item.ownerId ? setDeleteTarget : undefined}
               />
             ))}
           </div>
@@ -163,6 +184,16 @@ export function GalleryPage(): React.JSX.Element {
       >
         <UploadDropzone onUploaded={handleUploaded} />
       </Dialog>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        title="Delete media item"
+        description={`Delete "${deleteTarget?.originalFilename ?? ''}"? This action cannot be undone.`}
+        confirmLabel="Delete media"
+        loading={deleteMutation.isPending}
+      />
 
       <MediaLightbox
         items={items.map((item) => ({

@@ -83,9 +83,9 @@ export function MediaLightbox({
       role="dialog"
       aria-modal="true"
       aria-label={`Lightbox preview: ${activeItem.title}`}
-      className="fixed inset-0 z-50 flex flex-col bg-slate-950/95 text-white"
+      className="fixed inset-0 z-50 flex flex-col bg-[#141d19]/98 text-white"
     >
-      <div className="flex items-center justify-between gap-4 border-b border-white/10 px-4 py-3 sm:px-6">
+      <div className="flex items-center justify-between gap-4 border-b border-white/10 px-4 py-4 sm:px-8">
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{activeItem.title}</p>
           {items.length > 1 ? (
@@ -95,7 +95,7 @@ export function MediaLightbox({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1 rounded-full bg-white/10 p-1">
           <IconButton
             label={zoomed ? 'Zoom out' : 'Zoom in'}
             onClick={toggleZoom}

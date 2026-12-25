@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, Check, Mail, RefreshCw } from 'lucide-react';
+import { Bell, Check, CheckCheck, Mail, RefreshCw } from 'lucide-react';
 import { getErrorMessage } from '@/shared/types/api';
 import { formatDateTime } from '@/shared/lib/format';
 import {
@@ -22,6 +22,7 @@ import {
   notificationsApi,
   type NotificationDto,
 } from '../api/notificationsApi';
+import { useUnreadNotifications } from '../hooks/useUnreadNotifications';
 
 const PAGE_SIZE = 10;
 
@@ -36,10 +37,12 @@ function NotificationItem({
   notification,
   onMarkRead,
   marking,
+  disabled,
 }: {
   notification: NotificationDto;
   onMarkRead: (id: string) => void;
   marking: boolean;
+  disabled: boolean;
 }): React.JSX.Element {
   const unread = notification.readAt === null;
   const ChannelIcon = notification.channel === 'EMAIL' ? Mail : Bell;
@@ -82,6 +85,7 @@ function NotificationItem({
           variant="outline"
           size="sm"
           loading={marking}
+          disabled={disabled}
           onClick={() => onMarkRead(notification.notificationId)}
         >
           <Check className="h-3.5 w-3.5" aria-hidden="true" />
@@ -110,11 +114,19 @@ export function NotificationsPage(): React.JSX.Element {
     refetchOnWindowFocus: true,
   });
 
-  const unreadCountQuery = useQuery({
-    queryKey: notificationQueryKeys.unreadCount,
-    queryFn: () => notificationsApi.list({ page: 1, limit: 1, unreadOnly: true }),
-    refetchInterval: 30_000,
-    refetchOnWindowFocus: true,
+  const unreadCountQuery = useUnreadNotifications();
+
+  const markAllMutation = useMutation({
+    mutationFn: () => notificationsApi.markAllRead(),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.all });
+    },
+    onSuccess: () => toast({ title: 'All notifications marked as read', variant: 'success' }),
+    onError: (error) => toast({
+      title: 'Could not mark all notifications as read',
+      description: getErrorMessage(error),
+      variant: 'error',
+    }),
   });
 
   const markReadMutation = useMutation({
@@ -146,6 +158,17 @@ export function NotificationsPage(): React.JSX.Element {
         title="Notifications"
         description="Updates about shares, comments, and album activity."
         actions={
+          <>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={unreadCount === 0 || markReadMutation.isPending}
+            loading={markAllMutation.isPending}
+            onClick={() => markAllMutation.mutate()}
+          >
+            <CheckCheck className="h-4 w-4" aria-hidden="true" />
+            Mark all as read
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -155,6 +178,7 @@ export function NotificationsPage(): React.JSX.Element {
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
             Refresh
           </Button>
+          </>
         }
       />
 
@@ -210,6 +234,7 @@ export function NotificationsPage(): React.JSX.Element {
                     markReadMutation.isPending &&
                     markReadMutation.variables === notification.notificationId
                   }
+                  disabled={markAllMutation.isPending}
                   onMarkRead={(id) => markReadMutation.mutate(id)}
                 />
               ))}

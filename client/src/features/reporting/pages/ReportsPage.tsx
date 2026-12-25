@@ -30,6 +30,7 @@ export function ReportsPage(): React.JSX.Element {
   return (
     <div className="space-y-6">
       <PageHeader
+        className="gallery-intro rounded-[2rem] border border-brand-100 p-6 sm:p-8"
         title="Reports"
         description={
           summaryQuery.data?.updatedAt

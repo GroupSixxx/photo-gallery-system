@@ -14,8 +14,8 @@ const variants = {
 } as const;
 
 const sizes = {
-  sm: 'h-7 w-7 rounded-md',
-  md: 'h-9 w-9 rounded-lg',
+  sm: 'h-8 w-8 rounded-xl',
+  md: 'h-10 w-10 rounded-2xl',
 } as const;
 
 /** Square icon-only button with a required accessible label. */

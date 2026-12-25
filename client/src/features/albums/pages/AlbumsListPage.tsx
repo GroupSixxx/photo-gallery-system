@@ -136,9 +136,14 @@ export function AlbumsListPage(): React.JSX.Element {
               <Link
                 key={album.albumId}
                 to={ROUTES.albumDetails(album.albumId)}
-                className="group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded-xl"
+                className="group rounded-3xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               >
-                <Card className="h-full transition-shadow group-hover:shadow-md">
+                <Card className="h-full overflow-hidden transition-[transform,box-shadow] duration-200 group-hover:-translate-y-1 group-hover:shadow-lg">
+                  <div aria-hidden="true" className="album-art relative flex aspect-[16/8] items-center justify-center overflow-hidden">
+                    <span className="flex h-16 w-16 items-center justify-center rounded-[1.5rem] bg-white/75 text-brand-700 shadow-gallery">
+                      <FolderOpen className="h-8 w-8" />
+                    </span>
+                  </div>
                   <CardHeader>
                     <div className="flex items-start gap-3">
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">

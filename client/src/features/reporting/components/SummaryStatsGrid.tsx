@@ -35,7 +35,7 @@ export function SummaryStatsGrid({
       label: 'Albums',
       value: summary.albumCount.toLocaleString(),
       icon: FolderOpen,
-      tone: 'bg-indigo-50 text-indigo-700',
+      tone: 'bg-gallery-blue-light text-gallery-blue',
     },
     {
       label: 'Total storage',
@@ -54,7 +54,7 @@ export function SummaryStatsGrid({
       label: 'Comments',
       value: summary.commentCount.toLocaleString(),
       icon: MessageSquare,
-      tone: 'bg-violet-50 text-violet-700',
+      tone: 'bg-gallery-yellow-light text-amber-800',
     },
     {
       label: 'Failed processing',
@@ -79,14 +79,14 @@ export function SummaryStatsGrid({
 
   return (
     <section aria-label="Account summary metrics">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {tiles.map((tile) => {
           const Icon = tile.icon;
           return (
             <Card key={tile.label}>
-              <CardContent className="flex items-start gap-3 p-5">
+              <CardContent className="flex items-start gap-4 p-6">
                 <span
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${tile.tone}`}
+                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${tile.tone}`}
                 >
                   <Icon className="h-5 w-5" aria-hidden="true" />
                 </span>
@@ -94,7 +94,7 @@ export function SummaryStatsGrid({
                   <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
                     {tile.label}
                   </p>
-                  <p className="mt-1 text-2xl font-semibold text-slate-900">{tile.value}</p>
+                  <p className="mt-1 text-3xl font-semibold tracking-tight text-slate-900">{tile.value}</p>
                   {tile.sublabel ? (
                     <p className="mt-1 text-xs text-slate-500">{tile.sublabel}</p>
                   ) : null}

@@ -19,7 +19,7 @@ export function Avatar({ name, size = 'md', className }: AvatarProps): React.JSX
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex shrink-0 select-none items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-violet-500 font-semibold text-white',
+        'inline-flex shrink-0 select-none items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-gallery-blue font-semibold text-white shadow-sm',
         sizeClasses[size],
         className,
       )}

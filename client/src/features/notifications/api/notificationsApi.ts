@@ -51,6 +51,28 @@ export const notificationsApi = {
     );
     return response.data;
   },
+
+  async markAllRead(): Promise<void> {
+    // Collect IDs before marking so unread pagination does not shift under us.
+    const ids = new Set<string>();
+    const first = await notificationsApi.list({ page: 1, limit: 100, unreadOnly: true });
+    first.data.forEach((item) => ids.add(item.notificationId));
+    for (let page = 2; page <= first.meta.totalPages; page += 1) {
+      const result = await notificationsApi.list({ page, limit: 100, unreadOnly: true });
+      result.data.forEach((item) => ids.add(item.notificationId));
+    }
+    const pending = [...ids];
+    let failure: unknown;
+    for (let offset = 0; offset < pending.length; offset += 10) {
+      const results = await Promise.allSettled(pending.slice(offset, offset + 10).map(
+        (id) => notificationsApi.markRead(id),
+      ));
+      for (const result of results) {
+        if (result.status === 'rejected') failure = result.reason;
+      }
+    }
+    if (failure) throw failure;
+  },
 };
 
 export const notificationQueryKeys = {
