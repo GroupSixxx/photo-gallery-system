@@ -25,10 +25,22 @@ const albumDescriptionSchema = z
   .max(2000, 'Description must be at most 2000 characters')
   .nullable();
 
+export const albumPurposeSchema = z.enum([
+  'EXHIBITION',
+  'WEDDING',
+  'FRIENDS',
+  'INDIVIDUAL',
+  'GROUP',
+  'OTHER',
+]);
+
+export type AlbumPurposeValue = z.infer<typeof albumPurposeSchema>;
+
 export const createAlbumBodySchema = z
   .object({
     title: albumTitleSchema,
     description: albumDescriptionSchema.optional(),
+    purpose: albumPurposeSchema.default('OTHER'),
   })
   .strict();
 
@@ -38,11 +50,18 @@ export const updateAlbumBodySchema = z
   .object({
     title: albumTitleSchema.optional(),
     description: albumDescriptionSchema.optional(),
+    purpose: albumPurposeSchema.optional(),
   })
   .strict()
-  .refine((data) => data.title !== undefined || data.description !== undefined, {
-    message: 'At least one of title or description is required',
-  });
+  .refine(
+    (data) =>
+      data.title !== undefined ||
+      data.description !== undefined ||
+      data.purpose !== undefined,
+    {
+      message: 'At least one of title, description, or purpose is required',
+    },
+  );
 
 export type UpdateAlbumBody = z.infer<typeof updateAlbumBodySchema>;
 
@@ -80,6 +99,7 @@ export const listAlbumsQuerySchema = z
   .object({
     page: pageSchema,
     pageSize: pageSizeSchema,
+    purpose: albumPurposeSchema.optional(),
     sortBy: z.enum(['createdAt', 'updatedAt', 'title']).default('createdAt'),
     sortOrder: z.enum(['asc', 'desc']).default('desc'),
   })

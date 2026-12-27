@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, Images, Link2Off, Maximize2, Pencil, Plus } from 'lucide-react';
-import { AlbumFormDialog, albumsApi } from '@/features/albums';
+import { Clock, Download, Images, Link2Off, Maximize2, Pencil, Plus, QrCode } from 'lucide-react';
+import { AlbumFormDialog, albumsApi, formatAlbumPurpose } from '@/features/albums';
 import { CommentSection } from '@/features/comments';
 import {
   AuthMediaImage,
@@ -30,6 +30,7 @@ import {
   useToast,
 } from '@/shared/ui';
 import { sharingApi, sharingQueryKeys } from '../api/sharingApi';
+import { ShareQrCode } from '../components/ShareQrCode';
 
 const ALBUM_MEDIA_PAGE_SIZE = 24;
 
@@ -43,6 +44,7 @@ export function PublicSharePage(): React.JSX.Element {
   const [editAlbumOpen, setEditAlbumOpen] = useState(false);
   const [editMediaOpen, setEditMediaOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [showQr, setShowQr] = useState(false);
 
   const resolveQuery = useQuery({
     queryKey: sharingQueryKeys.publicResolve(token ?? ''),
@@ -202,6 +204,9 @@ export function PublicSharePage(): React.JSX.Element {
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="neutral">{resolved.resourceType}</Badge>
             <Badge variant="brand">{resolved.permission} access</Badge>
+            {resolved.resourceType === 'ALBUM' && albumDetailQuery.data?.purpose ? (
+              <Badge variant="neutral">{formatAlbumPurpose(albumDetailQuery.data.purpose)}</Badge>
+            ) : null}
             {resolved.expiresAt ? (
               <span className="text-xs text-slate-500">
                 Expires {formatDateTime(resolved.expiresAt)}
@@ -219,11 +224,42 @@ export function PublicSharePage(): React.JSX.Element {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setShowQr((prev) => !prev)}>
+            <QrCode className="h-4 w-4" aria-hidden="true" />
+            {showQr ? 'Hide QR' : 'QR code'}
+          </Button>
           {resolved.resourceType === 'MEDIA' ? (
             <>
               <Button variant="outline" size="sm" onClick={() => setLightboxIndex(0)}>
                 <Maximize2 className="h-4 w-4" aria-hidden="true" />
                 View fullscreen
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    const blob = await mediaApi.fetchMediaBlob(resolved.resourceId, {
+                      shareToken: token,
+                      download: true,
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = mediaDetailQuery.data?.originalFilename ?? 'photo';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  } catch (err) {
+                    toast({
+                      title: 'Download failed',
+                      description: getErrorMessage(err),
+                      variant: 'error',
+                    });
+                  }
+                }}
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download
               </Button>
               {canEdit && isAuthenticated ? (
                 <Button variant="outline" size="sm" onClick={() => setEditMediaOpen(true)}>
@@ -246,6 +282,15 @@ export function PublicSharePage(): React.JSX.Element {
           ) : null}
         </div>
       </div>
+
+      {showQr && typeof window !== 'undefined' ? (
+        <div className="max-w-xs">
+          <ShareQrCode
+            url={window.location.href}
+            downloadFilename={`share-${resolved.resourceType.toLowerCase()}-qr.png`}
+          />
+        </div>
+      ) : null}
 
       {canEdit && !isAuthenticated ? (
         <p className="text-sm text-slate-600">
@@ -413,6 +458,7 @@ export function PublicSharePage(): React.JSX.Element {
           initialValues={{
             title: albumDetailQuery.data?.title ?? '',
             description: albumDetailQuery.data?.description ?? null,
+            purpose: albumDetailQuery.data?.purpose,
           }}
           loading={updateAlbumMutation.isPending}
           onSubmit={(values) => updateAlbumMutation.mutate(values)}

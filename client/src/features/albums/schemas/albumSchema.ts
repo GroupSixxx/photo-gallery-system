@@ -1,5 +1,14 @@
 import { z } from 'zod';
 
+export const albumPurposeSchema = z.enum([
+  'EXHIBITION',
+  'WEDDING',
+  'FRIENDS',
+  'INDIVIDUAL',
+  'GROUP',
+  'OTHER',
+]);
+
 export const albumFormSchema = z.object({
   title: z
     .string()
@@ -10,6 +19,7 @@ export const albumFormSchema = z.object({
     .string()
     .trim()
     .max(2000, 'Description must be at most 2000 characters.'),
+  purpose: albumPurposeSchema,
 });
 
 export type AlbumFormValues = z.infer<typeof albumFormSchema>;

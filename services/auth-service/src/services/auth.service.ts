@@ -1,4 +1,4 @@
-import type { AccountStatus, User } from '@prisma/client';
+import type { AccountStatus, User, UserRole } from '@prisma/client';
 import { config } from '../config';
 import { logger } from '../lib/logger';
 import { sessionRepository } from '../repositories/session.repository';
@@ -18,6 +18,7 @@ export interface PublicUser {
   emailVerified: boolean;
   emailVerifiedAt: string | null;
   accountStatus: AccountStatus;
+  role: UserRole;
   createdAt: string;
 }
 
@@ -46,6 +47,7 @@ function toPublicUser(user: User): PublicUser {
     emailVerified: user.emailVerified,
     emailVerifiedAt: user.emailVerifiedAt ? user.emailVerifiedAt.toISOString() : null,
     accountStatus: user.accountStatus,
+    role: user.role,
     createdAt: user.createdAt.toISOString(),
   };
 }
@@ -54,6 +56,7 @@ function buildTokens(input: {
   userId: string;
   sessionId: string;
   email: string;
+  role: UserRole;
   refreshToken: string;
   refreshTokenExpiresAt: Date;
 }): IssuedTokens {
@@ -61,6 +64,7 @@ function buildTokens(input: {
     userId: input.userId,
     sessionId: input.sessionId,
     email: input.email,
+    role: input.role,
   });
 
   return {
@@ -192,6 +196,7 @@ export const authService = {
       userId: user.id,
       sessionId: session.id,
       email: user.email,
+      role: user.role,
       refreshToken,
       refreshTokenExpiresAt,
     });
@@ -270,6 +275,7 @@ export const authService = {
       userId: session.user.id,
       sessionId: session.id,
       email: session.user.email,
+      role: session.user.role,
       refreshToken: newRefreshToken,
       refreshTokenExpiresAt: session.expiresAt,
     });

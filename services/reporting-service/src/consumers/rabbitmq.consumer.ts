@@ -20,11 +20,22 @@ interface QueueBinding {
 
 const SUBSCRIPTIONS: QueueBinding[] = [
   { exchange: 'auth.events', queue: 'q.reporting-service.auth-events', routingKeys: ['auth.user.#'] },
-  { exchange: 'album.events', queue: 'q.reporting-service.album-events', routingKeys: ['album.created', 'album.deleted'] },
+  {
+    exchange: 'album.events',
+    queue: 'q.reporting-service.album-events',
+    routingKeys: ['album.created', 'album.updated', 'album.deleted', 'album.viewed'],
+  },
   {
     exchange: 'media.events',
     queue: 'q.reporting-service.media-events',
-    routingKeys: ['media.uploaded', 'media.processing_completed', 'media.processing_failed', 'media.deleted'],
+    routingKeys: [
+      'media.uploaded',
+      'media.processing_completed',
+      'media.processing_failed',
+      'media.deleted',
+      'media.viewed',
+      'media.downloaded',
+    ],
   },
   { exchange: 'comment.events', queue: 'q.reporting-service.comment-events', routingKeys: ['comment.created', 'comment.deleted'] },
   { exchange: 'sharing.events', queue: 'q.reporting-service.sharing-events', routingKeys: ['sharing.created', 'sharing.revoked'] },

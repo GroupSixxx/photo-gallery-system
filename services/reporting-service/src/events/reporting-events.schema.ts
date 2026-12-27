@@ -17,7 +17,53 @@ export const reportingEventSchema = z.discriminatedUnion('eventType', [
   z.object({
     ...baseEnvelope,
     eventType: z.literal('album.created'),
-    data: z.object({ albumId: z.uuid(), ownerId: z.uuid(), createdAt: z.iso.datetime({ offset: true }) }),
+    data: z.object({
+      albumId: z.uuid(),
+      ownerId: z.uuid(),
+      purpose: z.string().min(1).max(32).default('OTHER'),
+      createdAt: z.iso.datetime({ offset: true }),
+    }),
+  }),
+  z.object({
+    ...baseEnvelope,
+    eventType: z.literal('album.updated'),
+    data: z.object({
+      albumId: z.uuid(),
+      ownerId: z.uuid(),
+      purpose: z.string().min(1).max(32).optional(),
+      updatedAt: z.iso.datetime({ offset: true }),
+    }),
+  }),
+  z.object({
+    ...baseEnvelope,
+    eventType: z.literal('album.viewed'),
+    data: z.object({
+      albumId: z.uuid(),
+      ownerId: z.uuid(),
+      purpose: z.string().min(1).max(32).default('OTHER'),
+      viewerId: z.uuid().nullable().optional(),
+      viewedAt: z.iso.datetime({ offset: true }),
+    }),
+  }),
+  z.object({
+    ...baseEnvelope,
+    eventType: z.literal('media.viewed'),
+    data: z.object({
+      mediaId: z.uuid(),
+      ownerId: z.uuid(),
+      viewerId: z.uuid().nullable().optional(),
+      occurredAt: z.iso.datetime({ offset: true }),
+    }),
+  }),
+  z.object({
+    ...baseEnvelope,
+    eventType: z.literal('media.downloaded'),
+    data: z.object({
+      mediaId: z.uuid(),
+      ownerId: z.uuid(),
+      viewerId: z.uuid().nullable().optional(),
+      occurredAt: z.iso.datetime({ offset: true }),
+    }),
   }),
   z.object({
     ...baseEnvelope,

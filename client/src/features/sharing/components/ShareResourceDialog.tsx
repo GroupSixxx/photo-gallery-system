@@ -20,6 +20,7 @@ import {
   type CreateShareResult,
   type ShareResourceType,
 } from '../api/sharingApi';
+import { ShareQrCode } from './ShareQrCode';
 import { shareFormSchema, type ShareFormValues } from '../schemas/shareSchema';
 
 export interface ShareResourceDialogProps {
@@ -184,6 +185,12 @@ export function ShareResourceDialog({
                   </Button>
                 </div>
               </FormField>
+
+              <ShareQrCode
+                url={shareUrl}
+                label={`QR code for shared ${resourceType.toLowerCase()}`}
+                downloadFilename={`share-${resourceType.toLowerCase()}-qr.png`}
+              />
             </>
           ) : (
             <Alert variant="success" title="Share created">

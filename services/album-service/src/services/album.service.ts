@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Album, AlbumMedia, Prisma } from '@prisma/client';
+import type { Album, AlbumMedia, AlbumPurpose, Prisma } from '@prisma/client';
 import { ALBUM_EVENT_TYPES, type AlbumEventType } from '../events/types';
 import { logger } from '../lib/logger';
 import { prisma } from '../lib/prisma';
@@ -22,6 +22,7 @@ export interface AlbumDto {
   ownerId: string;
   title: string;
   description: string | null;
+  purpose: AlbumPurpose;
   createdAt: string;
   updatedAt: string;
   effectivePermission?: 'VIEW' | 'COMMENT' | 'EDIT';
@@ -48,16 +49,19 @@ export interface PaginatedResult<T> {
 export interface CreateAlbumInput {
   title: string;
   description?: string | null;
+  purpose?: AlbumPurpose;
 }
 
 export interface UpdateAlbumInput {
   title?: string;
   description?: string | null;
+  purpose?: AlbumPurpose;
 }
 
 export interface ListAlbumsInput {
   page: number;
   pageSize: number;
+  purpose?: AlbumPurpose;
   sortBy: AlbumSortField;
   sortOrder: SortOrder;
 }
@@ -119,6 +123,7 @@ function toAlbumDto(album: Album): AlbumDto {
     ownerId: album.ownerId,
     title: album.title,
     description: album.description,
+    purpose: album.purpose,
     createdAt: album.createdAt.toISOString(),
     updatedAt: album.updatedAt.toISOString(),
   };
@@ -180,6 +185,7 @@ export class AlbumService {
     const skip = (input.page - 1) * input.pageSize;
     const { items, total } = await this.albums.listByOwner({
       ownerId,
+      purpose: input.purpose,
       skip,
       take: input.pageSize,
       sortBy: input.sortBy,
@@ -253,6 +259,30 @@ export class AlbumService {
       throw Errors.notFound('Album not found.');
     }
     const effectivePermission = await this.resolveViewPermission(album, callerId, access);
+    // Emit best-effort album.viewed event for reporting (never block read on analytics).
+    const viewedAt = this.clock();
+    try {
+      await this.outbox.enqueue({
+        eventId: this.generateEventId(),
+        eventType: ALBUM_EVENT_TYPES.VIEWED,
+        eventVersion: 1,
+        correlationId: access.requestId ?? null,
+        occurredAt: viewedAt,
+        payload: {
+          albumId: album.id,
+          ownerId: album.ownerId,
+          purpose: album.purpose,
+          viewerId: callerId,
+          viewedAt: viewedAt.toISOString(),
+        } as Prisma.InputJsonValue,
+      });
+    } catch (error) {
+      this.log.warn('Failed to enqueue album.viewed event', {
+        albumId: album.id,
+        reason: error instanceof Error ? error.message : 'unknown',
+      });
+    }
+
     return {
       ...toAlbumDto(album),
       effectivePermission,
@@ -274,6 +304,7 @@ export class AlbumService {
           ownerId,
           title: input.title,
           description: input.description ?? null,
+          purpose: input.purpose ?? 'OTHER',
           createdAt: now,
           updatedAt: now,
         },
@@ -287,6 +318,7 @@ export class AlbumService {
           albumId: album.id,
           ownerId: album.ownerId,
           title: album.title,
+          purpose: album.purpose,
           createdAt: album.createdAt.toISOString(),
         },
         album.createdAt,
@@ -324,6 +356,9 @@ export class AlbumService {
       if (input.description !== undefined && input.description !== album.description) {
         changedFields.push('description');
       }
+      if (input.purpose !== undefined && input.purpose !== album.purpose) {
+        changedFields.push('purpose');
+      }
 
       if (changedFields.length === 0) {
         return album;
@@ -334,6 +369,7 @@ export class AlbumService {
         {
           ...(input.title !== undefined ? { title: input.title } : {}),
           ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
           updatedAt: this.clock(),
         },
         tx,
@@ -345,6 +381,7 @@ export class AlbumService {
         {
           albumId: updatedAlbum.id,
           ownerId: updatedAlbum.ownerId,
+          purpose: updatedAlbum.purpose,
           changedFields,
           updatedAt: updatedAlbum.updatedAt.toISOString(),
         },

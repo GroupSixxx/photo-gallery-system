@@ -158,13 +158,16 @@ export async function getMediaContentController(
       shareAlbumId: extractShareAlbumId(req),
       requestId: req.requestId,
       variant: parsedQuery.data.variant,
+      download: parsedQuery.data.download,
+      trackView: parsedQuery.data.track === 'view',
     });
 
+    const disposition = parsedQuery.data.download ? 'attachment' : 'inline';
     res.setHeader('Content-Type', content.mimeType);
     res.setHeader('Content-Length', String(content.contentLength));
     res.setHeader(
       'Content-Disposition',
-      `inline; filename="${encodeURIComponent(content.filename)}"`,
+      `${disposition}; filename="${encodeURIComponent(content.filename)}"`,
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=300');

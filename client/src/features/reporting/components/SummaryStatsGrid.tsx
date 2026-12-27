@@ -1,6 +1,8 @@
 import {
   AlertTriangle,
   Bell,
+  Download,
+  Eye,
   FolderOpen,
   HardDrive,
   Images,
@@ -66,6 +68,19 @@ export function SummaryStatsGrid({
           : 'bg-slate-100 text-slate-600',
     },
     {
+      label: 'Views',
+      value: ((summary.mediaViewCount ?? 0) + (summary.albumViewCount ?? 0)).toLocaleString(),
+      sublabel: `${(summary.mediaViewCount ?? 0).toLocaleString()} photos · ${(summary.albumViewCount ?? 0).toLocaleString()} albums`,
+      icon: Eye,
+      tone: 'bg-gallery-blue-light text-gallery-blue',
+    },
+    {
+      label: 'Downloads',
+      value: (summary.mediaDownloadCount ?? 0).toLocaleString(),
+      icon: Download,
+      tone: 'bg-brand-50 text-brand-700',
+    },
+    {
       label: 'Notifications sent',
       value: summary.notificationSentCount.toLocaleString(),
       sublabel:
@@ -79,7 +94,7 @@ export function SummaryStatsGrid({
 
   return (
     <section aria-label="Account summary metrics">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {tiles.map((tile) => {
           const Icon = tile.icon;
           return (

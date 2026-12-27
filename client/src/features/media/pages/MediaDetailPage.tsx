@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Maximize2, Pencil, Share2, Trash2 } from 'lucide-react';
+import { Download, Maximize2, Pencil, Share2, Trash2 } from 'lucide-react';
 import { useAuth } from '@/shared/auth';
 import { formatBytes, formatDateTime } from '@/shared/lib/format';
 import { ROUTES } from '@/shared/lib/routes';
@@ -22,6 +22,7 @@ import {
 import { CommentSection } from '@/features/comments';
 import { ShareResourceDialog } from '@/features/sharing';
 import { useSharedCommentDisplay } from '@/features/sharing/hooks/useSharedCommentDisplay';
+import { mediaApi } from '../api/mediaApi';
 import { AuthMediaImage } from '../components/AuthMediaImage';
 import { MediaEditDialog } from '../components/MediaEditDialog';
 import { MediaLightbox } from '../components/MediaLightbox';
@@ -136,6 +137,33 @@ export function MediaDetailPage(): React.JSX.Element {
             >
               <Maximize2 className="h-4 w-4" aria-hidden="true" />
               View fullscreen
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                try {
+                  const blob = await mediaApi.fetchMediaBlob(media.mediaId, {
+                    shareAlbumId,
+                    download: true,
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement('a');
+                  link.href = url;
+                  link.download = media.originalFilename;
+                  link.click();
+                  URL.revokeObjectURL(url);
+                } catch (err) {
+                  toast({
+                    title: 'Download failed',
+                    description: getErrorMessage(err),
+                    variant: 'error',
+                  });
+                }
+              }}
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Download
             </Button>
             {canEdit ? (
               <Button

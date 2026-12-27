@@ -1,0 +1,291 @@
+asyncapi: 3.0.0
+info:
+  title: Photo Gallery System Event Contracts
+  version: 1.0.0
+  description: >
+    Asynchronous RabbitMQ topic-exchange domain events (at-least-once delivery
+    via transactional outbox). Consumers deduplicate by eventId and use the
+    shared 5-tier retry + DLQ baseline (D-06).
+servers:
+  localRabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    description: Local Docker Compose RabbitMQ 4.0.5 broker (vhost /)
+channels:
+  authEvents:
+    address: auth.events
+    description: Published by auth-service; consumed by user-service and reporting-service
+    messages:
+      userRegistered: { $ref: '#/components/messages/AuthUserRegistered' }
+      emailVerified: { $ref: '#/components/messages/AuthEmailVerified' }
+      passwordReset: { $ref: '#/components/messages/AuthPasswordReset' }
+  albumEvents:
+    address: album.events
+    description: Published by album-service; consumed by comment, sharing, notification, and reporting services
+    messages:
+      albumCreated: { $ref: '#/components/messages/AlbumCreated' }
+      albumUpdated: { $ref: '#/components/messages/AlbumUpdated' }
+      albumDeleted: { $ref: '#/components/messages/AlbumDeleted' }
+      albumViewed: { $ref: '#/components/messages/AlbumViewed' }
+      albumMediaAdded: { $ref: '#/components/messages/AlbumMediaAdded' }
+      albumMediaRemoved: { $ref: '#/components/messages/AlbumMediaRemoved' }
+      albumMediaReordered: { $ref: '#/components/messages/AlbumMediaReordered' }
+  mediaEvents:
+    address: media.events
+    description: Published by media-service; consumed by image-processing-worker, album, comment, sharing, notification, and reporting services
+    messages:
+      mediaUploaded: { $ref: '#/components/messages/MediaUploaded' }
+      processingRequested: { $ref: '#/components/messages/MediaProcessingRequested' }
+      processingCompleted: { $ref: '#/components/messages/MediaProcessingCompleted' }
+      processingFailed: { $ref: '#/components/messages/MediaProcessingFailed' }
+      mediaDeleted: { $ref: '#/components/messages/MediaDeleted' }
+      mediaViewed: { $ref: '#/components/messages/MediaViewed' }
+      mediaDownloaded: { $ref: '#/components/messages/MediaDownloaded' }
+  commentEvents:
+    address: comment.events
+    description: Published by comment-service; consumed by notification and reporting services
+    messages:
+      commentCreated: { $ref: '#/components/messages/CommentCreated' }
+      commentDeleted: { $ref: '#/components/messages/CommentDeleted' }
+  sharingEvents:
+    address: sharing.events
+    description: Published by sharing-service; consumed by notification and reporting services
+    messages:
+      sharingCreated: { $ref: '#/components/messages/SharingCreated' }
+      sharingRevoked: { $ref: '#/components/messages/SharingRevoked' }
+  notificationEvents:
+    address: notification.events
+    description: Published by notification-service; consumed by reporting-service
+    messages:
+      notificationSent: { $ref: '#/components/messages/NotificationSent' }
+      notificationFailed: { $ref: '#/components/messages/NotificationFailed' }
+components:
+  schemas:
+    EventEnvelopeBase:
+      type: object
+      required: [eventId, eventType, eventVersion, occurredAt, service, data]
+      properties:
+        eventId: { type: string, format: uuid }
+        eventType: { type: string }
+        eventVersion: { type: integer, const: 1 }
+        version: { type: integer, const: 1 }
+        occurredAt: { type: string, format: date-time }
+        service: { type: string }
+        correlationId: { type: string }
+  messages:
+    AuthUserRegistered:
+      name: auth.user.registered
+      payload:
+        type: object
+        properties:
+          userId: { type: string, format: uuid }
+          email: { type: string, format: email }
+          registeredAt: { type: string, format: date-time }
+    AuthEmailVerified:
+      name: auth.user.email_verified
+      payload:
+        type: object
+        properties:
+          userId: { type: string, format: uuid }
+          verifiedAt: { type: string, format: date-time }
+    AuthPasswordReset:
+      name: auth.user.password_reset
+      payload:
+        type: object
+        properties:
+          userId: { type: string, format: uuid }
+          resetAt: { type: string, format: date-time }
+    AlbumCreated:
+      name: album.created
+      payload:
+        type: object
+        properties:
+          albumId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          title: { type: string }
+          purpose: { type: string, enum: [EXHIBITION, WEDDING, FRIENDS, INDIVIDUAL, GROUP, OTHER] }
+          createdAt: { type: string, format: date-time }
+    AlbumUpdated:
+      name: album.updated
+      payload:
+        type: object
+        properties:
+          albumId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          purpose: { type: string }
+          changedFields: { type: array, items: { type: string } }
+          updatedAt: { type: string, format: date-time }
+    AlbumDeleted:
+      name: album.deleted
+      payload:
+        type: object
+        properties:
+          albumId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          deletedAt: { type: string, format: date-time }
+    AlbumViewed:
+      name: album.viewed
+      payload:
+        type: object
+        properties:
+          albumId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          purpose: { type: string }
+          viewerId: { type: ['string', 'null'], format: uuid }
+          viewedAt: { type: string, format: date-time }
+    AlbumMediaAdded:
+      name: album.media_added
+      payload:
+        type: object
+        properties:
+          albumId: { type: string, format: uuid }
+          mediaId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          position: { type: integer }
+          addedAt: { type: string, format: date-time }
+    AlbumMediaRemoved:
+      name: album.media_removed
+      payload:
+        type: object
+        properties:
+          albumId: { type: string, format: uuid }
+          mediaId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          removedAt: { type: string, format: date-time }
+    AlbumMediaReordered:
+      name: album.media_reordered
+      payload:
+        type: object
+        properties:
+          albumId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          orderedMediaIds: { type: array, items: { type: string, format: uuid } }
+          reorderedAt: { type: string, format: date-time }
+    MediaUploaded:
+      name: media.uploaded
+      payload:
+        type: object
+        properties:
+          mediaId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          mimeType: { type: string }
+          sizeBytes: { type: integer }
+          uploadedAt: { type: string, format: date-time }
+    MediaProcessingRequested:
+      name: media.processing_requested
+      payload:
+        type: object
+        properties:
+          processingRequestId: { type: string, format: uuid }
+          mediaId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          originalObjectKey: { type: string }
+          requestedVariants: { type: array, items: { type: string } }
+    MediaProcessingCompleted:
+      name: media.processing_completed
+      payload:
+        type: object
+        properties:
+          mediaId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          variants:
+            type: array
+            items:
+              type: object
+              properties:
+                variant: { type: string }
+                sizeBytes: { type: integer }
+          completedAt: { type: string, format: date-time }
+    MediaProcessingFailed:
+      name: media.processing_failed
+      payload:
+        type: object
+        properties:
+          processingRequestId: { type: string, format: uuid }
+          mediaId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          errorCode: { type: string }
+          failedAt: { type: string, format: date-time }
+    MediaDeleted:
+      name: media.deleted
+      payload:
+        type: object
+        properties:
+          mediaId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          deletedAt: { type: string, format: date-time }
+    MediaViewed:
+      name: media.viewed
+      payload:
+        type: object
+        properties:
+          mediaId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          viewerId: { type: ['string', 'null'], format: uuid }
+          occurredAt: { type: string, format: date-time }
+    MediaDownloaded:
+      name: media.downloaded
+      payload:
+        type: object
+        properties:
+          mediaId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          viewerId: { type: ['string', 'null'], format: uuid }
+          occurredAt: { type: string, format: date-time }
+    CommentCreated:
+      name: comment.created
+      payload:
+        type: object
+        properties:
+          commentId: { type: string, format: uuid }
+          authorId: { type: string, format: uuid }
+          targetType: { type: string, enum: [ALBUM, MEDIA] }
+          targetId: { type: string, format: uuid }
+          targetOwnerId: { type: string, format: uuid }
+          createdAt: { type: string, format: date-time }
+    CommentDeleted:
+      name: comment.deleted
+      payload:
+        type: object
+        properties:
+          commentId: { type: string, format: uuid }
+          authorId: { type: string, format: uuid }
+          deletedAt: { type: string, format: date-time }
+    SharingCreated:
+      name: sharing.created
+      payload:
+        type: object
+        properties:
+          shareId: { type: string, format: uuid }
+          resourceType: { type: string, enum: [ALBUM, MEDIA] }
+          resourceId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          recipientUserId: { type: ['string', 'null'], format: uuid }
+          permission: { type: string, enum: [VIEW, COMMENT, EDIT] }
+          isPublic: { type: boolean }
+          createdAt: { type: string, format: date-time }
+    SharingRevoked:
+      name: sharing.revoked
+      payload:
+        type: object
+        properties:
+          shareId: { type: string, format: uuid }
+          resourceType: { type: string, enum: [ALBUM, MEDIA] }
+          resourceId: { type: string, format: uuid }
+          ownerId: { type: string, format: uuid }
+          recipientUserId: { type: ['string', 'null'], format: uuid }
+          revokedAt: { type: string, format: date-time }
+    NotificationSent:
+      name: notification.sent
+      payload:
+        type: object
+        properties:
+          userId: { type: string, format: uuid }
+          sentAt: { type: string, format: date-time }
+    NotificationFailed:
+      name: notification.failed
+      payload:
+        type: object
+        properties:
+          userId: { type: string, format: uuid }
+          failedAt: { type: string, format: date-time }

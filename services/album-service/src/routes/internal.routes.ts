@@ -25,11 +25,11 @@ export function createInternalAlbumRouter(): Router {
         const { albumId, mediaId } = req.params as AlbumMediaParams;
         const album = await albumRepository.findActiveById(albumId);
         if (!album) {
-          res.status(200).json({ data: { exists: false } });
+          res.status(200).json({ data: { exists: false, ownerId: null } });
           return;
         }
         const membership = await albumMediaRepository.findByAlbumAndMedia(albumId, mediaId);
-        res.status(200).json({ data: { exists: membership !== null } });
+        res.status(200).json({ data: { exists: membership !== null, ownerId: album.ownerId } });
       } catch (error) {
         next(error);
       }

@@ -1,4 +1,5 @@
 export type AccountStatus = 'ACTIVE' | 'SUSPENDED' | 'DISABLED';
+export type UserRole = 'USER' | 'ADMIN';
 
 /** Common Auth Service user object (see services/auth-service/README.md). */
 export interface AuthUser {
@@ -7,6 +8,7 @@ export interface AuthUser {
   emailVerified: boolean;
   emailVerifiedAt: string | null;
   accountStatus: AccountStatus;
+  role?: UserRole;
   createdAt: string;
 }
 

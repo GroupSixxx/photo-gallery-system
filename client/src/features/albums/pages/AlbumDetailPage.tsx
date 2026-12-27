@@ -11,6 +11,7 @@ import { formatDateTime } from '@/shared/lib/format';
 import { ROUTES } from '@/shared/lib/routes';
 import { getErrorMessage } from '@/shared/types/api';
 import {
+  Badge,
   Breadcrumbs,
   Button,
   ConfirmDialog,
@@ -21,7 +22,12 @@ import {
   Skeleton,
   useToast,
 } from '@/shared/ui';
-import { albumQueryKeys, albumsApi } from '../api/albumsApi';
+import {
+  albumQueryKeys,
+  albumsApi,
+  formatAlbumPurpose,
+  type AlbumPurpose,
+} from '../api/albumsApi';
 import { AlbumFormDialog } from '../components/AlbumFormDialog';
 import { AlbumMediaGrid } from '../components/AlbumMediaGrid';
 
@@ -56,8 +62,11 @@ export function AlbumDetailPage(): React.JSX.Element {
   });
 
   const updateMutation = useMutation({
-    mutationFn: (values: { title: string; description: string | null }) =>
-      albumsApi.updateAlbum(albumId!, values),
+    mutationFn: (values: {
+      title: string;
+      description: string | null;
+      purpose: AlbumPurpose;
+    }) => albumsApi.updateAlbum(albumId!, values),
     onSuccess: () => {
       setEditOpen(false);
       void queryClient.invalidateQueries({ queryKey: albumQueryKeys.detail(albumId!) });
@@ -194,11 +203,14 @@ export function AlbumDetailPage(): React.JSX.Element {
         title={album.title}
         description={
           album.description
-            ? `${album.description} · Created ${formatDateTime(album.createdAt)}`
-            : `Created ${formatDateTime(album.createdAt)}`
+            ? `${formatAlbumPurpose(album.purpose)} · ${album.description} · Created ${formatDateTime(album.createdAt)}`
+            : `${formatAlbumPurpose(album.purpose)} · Created ${formatDateTime(album.createdAt)}`
         }
         actions={
           <>
+            <Badge variant="brand" className="self-center">
+              {formatAlbumPurpose(album.purpose)}
+            </Badge>
             {canEdit ? (
               <Button size="sm" onClick={() => setPickerOpen(true)}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
@@ -283,7 +295,11 @@ export function AlbumDetailPage(): React.JSX.Element {
         open={editOpen}
         onClose={() => setEditOpen(false)}
         mode="edit"
-        initialValues={{ title: album.title, description: album.description }}
+        initialValues={{
+          title: album.title,
+          description: album.description,
+          purpose: album.purpose,
+        }}
         loading={updateMutation.isPending}
         onSubmit={(values) => updateMutation.mutate(values)}
       />

@@ -10,6 +10,18 @@
       content="Photo Gallery System — self-hosted albums, media uploads, comments, sharing, and activity reports."
     />
     <title>Photo Gallery</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('pg_theme');
+          var dark = t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

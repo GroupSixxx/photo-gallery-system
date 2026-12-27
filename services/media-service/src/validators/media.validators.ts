@@ -19,6 +19,11 @@ export const listMediaQuerySchema = z.object({
 
 export const contentQuerySchema = z.object({
   variant: z.enum(ALLOWED_VARIANTS).optional(),
+  download: z
+    .enum(['true', 'false', '1', '0'])
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
+  track: z.enum(['view']).optional(),
 });
 
 export const updateMediaBodySchema = z

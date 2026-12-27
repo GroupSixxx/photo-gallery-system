@@ -3,13 +3,16 @@ import express from 'express';
 import helmet from 'helmet';
 import { config } from './config';
 import {
+  exportAdminReportController,
+  exportReportController,
   getActivityController,
+  getAdminOverviewController,
   getStorageController,
   getSummaryController,
   livenessController,
   readinessController,
 } from './controllers/reporting.controller';
-import { authenticate } from './middleware/authenticate';
+import { authenticate, requireRole } from './middleware/authenticate';
 import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import { requestIdMiddleware } from './middleware/request-id';
 
@@ -46,6 +49,9 @@ export function createApp(): express.Express {
   reportsRouter.get('/summary', getSummaryController);
   reportsRouter.get('/activity', getActivityController);
   reportsRouter.get('/storage', getStorageController);
+  reportsRouter.get('/export', exportReportController);
+  reportsRouter.get('/admin/overview', requireRole('ADMIN'), getAdminOverviewController);
+  reportsRouter.get('/admin/export', requireRole('ADMIN'), exportAdminReportController);
 
   app.use('/api/v1/reports', reportsRouter);
 

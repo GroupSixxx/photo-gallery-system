@@ -1,5 +1,4 @@
-import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom';
-import { ROUTES } from '@/shared/lib/routes';
+import { createBrowserRouter, type RouteObject } from 'react-router-dom';
 import { routes as authRoutes } from '@/features/auth/routes';
 import { routes as profileRoutes } from '@/features/profile/routes';
 import { routes as notificationsRoutes } from '@/features/notifications/routes';
@@ -8,8 +7,15 @@ import { routes as mediaRoutes } from '@/features/media/routes';
 import { routes as commentsRoutes } from '@/features/comments/routes';
 import { routes as sharingRoutes } from '@/features/sharing/routes';
 import { routes as reportingRoutes } from '@/features/reporting/routes';
+import { routes as adminRoutes } from '@/features/admin/routes';
 import type { FeatureRoutes } from './routing/types';
-import { ProtectedRoute, PublicOnlyRoute } from './routing/guards';
+import {
+  AdminRoute,
+  ProtectedRoute,
+  PublicOnlyRoute,
+  RoleIndexRedirect,
+  UserOnlyRoute,
+} from './routing/guards';
 import { RouteErrorPage } from './routing/RouteErrorPage';
 import { NotFoundPage } from './routing/NotFoundPage';
 import { AppLayout } from './layouts/AppLayout';
@@ -25,19 +31,37 @@ const featureRoutes: FeatureRoutes[] = [
   commentsRoutes,
   sharingRoutes,
   reportingRoutes,
+  adminRoutes,
+];
+
+const userOnlyFeatureRoutes: FeatureRoutes[] = [
+  notificationsRoutes,
+  albumsRoutes,
+  mediaRoutes,
+  commentsRoutes,
+  sharingRoutes,
+  reportingRoutes,
 ];
 
 /**
  * Compose feature-owned route lists under the shared layouts.
- * Feature owners edit only their own `features/<feature>/routes.tsx`;
- * this file is owned by Mahi and does not change after the foundation.
  */
 export function buildAppRoutes(): RouteObject[] {
   const nonAuthPublic = featureRoutes
     .filter((feature) => feature !== authRoutes)
     .flatMap((feature) => feature.public);
 
-  const protectedChildren = featureRoutes.flatMap((feature) => feature.protected);
+  const sharedProtected = profileRoutes.protected;
+  const userOnlyProtected = userOnlyFeatureRoutes
+    .flatMap((feature) => feature.protected)
+    .map((route) => ({
+      ...route,
+      element: <UserOnlyRoute>{route.element}</UserOnlyRoute>,
+    }));
+  const adminOnlyProtected = adminRoutes.protected.map((route) => ({
+    ...route,
+    element: <AdminRoute>{route.element}</AdminRoute>,
+  }));
 
   return [
     {
@@ -63,8 +87,10 @@ export function buildAppRoutes(): RouteObject[] {
       ),
       errorElement: <RouteErrorPage />,
       children: [
-        { index: true, element: <Navigate to={ROUTES.gallery} replace /> },
-        ...protectedChildren,
+        { index: true, element: <RoleIndexRedirect /> },
+        ...sharedProtected,
+        ...userOnlyProtected,
+        ...adminOnlyProtected,
       ],
     },
     {

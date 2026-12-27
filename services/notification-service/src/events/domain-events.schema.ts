@@ -13,6 +13,30 @@ const baseEnvelope = {
   correlationId: z.string().min(1).max(128).optional(),
 };
 
+export const mediaProcessingCompletedSchema = z.object({
+  ...baseEnvelope,
+  eventType: z.literal('media.processing_completed'),
+  data: z.object({
+    processingRequestId: z.uuid().optional(),
+    mediaId: z.uuid(),
+    ownerId: z.uuid(),
+    variants: z.array(z.object({ variant: z.string().optional(), sizeBytes: z.number().int().min(0).optional() })).default([]),
+    completedAt: z.iso.datetime({ offset: true }),
+  }),
+});
+
+export const albumMediaAddedSchema = z.object({
+  ...baseEnvelope,
+  eventType: z.literal('album.media_added'),
+  data: z.object({
+    albumId: z.uuid(),
+    mediaId: z.uuid(),
+    ownerId: z.uuid(),
+    position: z.number().int().min(0).optional(),
+    addedAt: z.iso.datetime({ offset: true }),
+  }),
+});
+
 export const mediaProcessingFailedSchema = z.object({
   ...baseEnvelope,
   eventType: z.literal('media.processing_failed'),
@@ -68,7 +92,9 @@ export const commentCreatedSchema = z.object({
 });
 
 export const supportedNotificationEventSchema = z.discriminatedUnion('eventType', [
+  mediaProcessingCompletedSchema,
   mediaProcessingFailedSchema,
+  albumMediaAddedSchema,
   sharingCreatedSchema,
   sharingRevokedSchema,
   commentCreatedSchema,
@@ -94,6 +120,28 @@ export function buildNotificationIntent(
   event: SupportedNotificationEvent,
 ): NotificationIntent | null {
   switch (event.eventType) {
+    case 'media.processing_completed':
+      return {
+        sourceEventId: event.eventId,
+        sourceEventType: event.eventType,
+        correlationId: event.correlationId,
+        recipientUserId: event.data.ownerId,
+        type: 'MEDIA_READY',
+        title: 'Your new photo is ready',
+        body: 'Your uploaded photo has finished processing and is now ready to view, organize, and share in your gallery.',
+      };
+
+    case 'album.media_added':
+      return {
+        sourceEventId: event.eventId,
+        sourceEventType: event.eventType,
+        correlationId: event.correlationId,
+        recipientUserId: event.data.ownerId,
+        type: 'ALBUM_MEDIA_ADDED',
+        title: 'New photo added to an album',
+        body: 'A new photo has been added to your album. Open your albums to review or share the update.',
+      };
+
     case 'media.processing_failed':
       return {
         sourceEventId: event.eventId,
