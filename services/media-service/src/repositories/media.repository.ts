@@ -60,6 +60,10 @@ export interface MediaRepository {
   createWithOutbox(input: CreateMediaWithOutboxInput): Promise<MediaItemWithVariants>;
   findActiveById(mediaId: string): Promise<MediaItemWithVariants | null>;
   findByIdIncludingDeleted(mediaId: string): Promise<MediaItemWithVariants | null>;
+  updateOriginalFilename(
+    mediaId: string,
+    originalFilename: string,
+  ): Promise<MediaItemWithVariants | null>;
   listActiveByOwner(input: {
     ownerId: string;
     status?: MediaStatus;
@@ -72,6 +76,18 @@ export interface MediaRepository {
     deletedAt: Date;
     correlationId?: string;
   }): Promise<MediaItemWithVariants | null>;
+  recordAnalyticsEvent?(input: {
+    eventId: string;
+    eventType: 'media.viewed' | 'media.downloaded';
+    correlationId?: string;
+    occurredAt: Date;
+    payload: {
+      mediaId: string;
+      ownerId: string;
+      viewerId: string | null;
+      occurredAt: string;
+    };
+  }): Promise<void>;
   recordCompletedProcessing(input: RecordCompletedProcessingInput): Promise<CallbackOutcome>;
   recordFailedProcessing(input: RecordFailedProcessingInput): Promise<CallbackOutcome>;
 }
@@ -158,6 +174,23 @@ export const mediaRepository: MediaRepository = {
     });
   },
 
+  async updateOriginalFilename(
+    mediaId: string,
+    originalFilename: string,
+  ): Promise<MediaItemWithVariants | null> {
+    const existing = await prisma.mediaItem.findFirst({
+      where: { id: mediaId, deletedAt: null },
+    });
+    if (!existing) {
+      return null;
+    }
+    return prisma.mediaItem.update({
+      where: { id: mediaId },
+      data: { originalFilename },
+      include: { variants: true },
+    });
+  },
+
   async listActiveByOwner({ ownerId, status, skip, take }) {
     const where: Prisma.MediaItemWhereInput = {
       ownerId,
@@ -211,6 +244,19 @@ export const mediaRepository: MediaRepository = {
       });
 
       return updated;
+    });
+  },
+
+  async recordAnalyticsEvent(input): Promise<void> {
+    await prisma.mediaOutboxEvent.create({
+      data: {
+        eventId: input.eventId,
+        eventType: input.eventType,
+        eventVersion: 1,
+        correlationId: input.correlationId ?? null,
+        occurredAt: input.occurredAt,
+        payload: input.payload,
+      },
     });
   },
 

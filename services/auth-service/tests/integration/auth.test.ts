@@ -386,4 +386,61 @@ describe('authentication endpoints (integration)', () => {
       expect(activeSessions).toBe(0);
     });
   });
+
+  describe('POST /internal/v1/users/lookup-by-email', () => {
+    it('does not expose the internal lookup without the service token', async () => {
+      const response = await request(app)
+        .post('/internal/v1/users/lookup-by-email')
+        .send({ email: 'nobody@example.com' });
+
+      expect([401, 503]).toContain(response.status);
+    });
+
+    it('resolves registered emails case-insensitively for authorized internal callers', async () => {
+      const token = 'integration-internal-service-token-32-chars';
+      const originalToken = config.INTERNAL_SERVICE_TOKEN;
+      config.INTERNAL_SERVICE_TOKEN = token;
+      try {
+        const { userId } = await registerAndVerify(app, 'recipient@example.com');
+
+        const found = await request(app)
+          .post('/internal/v1/users/lookup-by-email')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ email: '  RECIPIENT@Example.COM ' });
+        expect(found.status).toBe(200);
+        expect(found.body.data).toEqual({
+          userId,
+          email: 'recipient@example.com',
+        });
+
+        const missing = await request(app)
+          .post('/internal/v1/users/lookup-by-email')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ email: 'nobody@example.com' });
+        expect(missing.status).toBe(404);
+        expect(missing.body.error.code).toBe('NOT_FOUND');
+
+        const invalid = await request(app)
+          .post('/internal/v1/users/lookup-by-email')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ email: 'not-an-email' });
+        expect(invalid.status).toBe(400);
+        expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+
+        const wrongToken = await request(app)
+          .post('/internal/v1/users/lookup-by-email')
+          .set('Authorization', 'Bearer wrong-token-at-least-32-characters-long')
+          .send({ email: 'recipient@example.com' });
+        expect(wrongToken.status).toBe(403);
+        expect(wrongToken.body.error.code).toBe('FORBIDDEN');
+
+        const missingToken = await request(app)
+          .post('/internal/v1/users/lookup-by-email')
+          .send({ email: 'recipient@example.com' });
+        expect(missingToken.status).toBe(401);
+      } finally {
+        config.INTERNAL_SERVICE_TOKEN = originalToken;
+      }
+    });
+  });
 });

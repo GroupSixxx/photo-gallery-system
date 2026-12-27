@@ -68,6 +68,6 @@ npm run test:integration
 
 ## Known Notes / Security Boundaries
 
-- **D-16 internal callback auth:** Uses a dedicated `INTERNAL_CALLBACK_TOKEN` (≥32 chars) checked with `crypto.timingSafeEqual`. Must never be exposed publicly or share user JWT secrets. Can be upgraded to mTLS / short-lived scoped service JWTs with joint team approval.
+- **D-16 internal callback auth:** Uses a dedicated `INTERNAL_CALLBACK_TOKEN` (≥32 chars) checked with `crypto.timingSafeEqual` for Worker processing callbacks. Anonymous public share access checks call Sharing Service's `/internal/v1/sharing/access-checks` with the shared `INTERNAL_SERVICE_TOKEN`. Both tokens must never be exposed publicly or share user JWT secrets. They can be upgraded to mTLS / short-lived scoped service JWTs with joint team approval.
 - **D-22 JWT verification:** Matches the current `auth-service` HS256 baseline (`JWT_SECRET`, issuer, audience, algorithm pinned).
 - **Sharing & Album lookups:** `ALBUM_SERVICE_URL` and `SHARING_SERVICE_URL` are optional until Workstream A services are deployed; Sharing access checks **fail closed** (non-owners receive `403`).

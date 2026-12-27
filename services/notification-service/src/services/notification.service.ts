@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import type { Notification } from '@prisma/client';
 import { userContactClient, type UserContactClient } from '../clients/user-contact.client';
 import {
   buildNotificationIntent,
   supportedNotificationEventSchema,
 } from '../events/domain-events.schema';
+import { logger } from '../lib/logger';
 import { emailSender, type EmailSender } from '../lib/mailer';
 import {
   notificationRepository,
@@ -49,19 +51,63 @@ export type EventHandlingDecision =
   | { action: 'retry'; reasonCode: string }
   | { action: 'dlq'; reasonCode: string };
 
+export type NotificationLifecycleEvent =
+  | {
+      eventId: string;
+      eventType: 'notification.sent';
+      occurredAt: string;
+      service: 'notification-service';
+      version: 1;
+      correlationId?: string;
+      data: { userId: string; notificationId: string; sentAt: string };
+    }
+  | {
+      eventId: string;
+      eventType: 'notification.failed';
+      occurredAt: string;
+      service: 'notification-service';
+      version: 1;
+      correlationId?: string;
+      data: { userId: string; notificationId: string; errorCode: string; failedAt: string };
+    };
+
+export type NotificationEventPublisher = (event: NotificationLifecycleEvent) => Promise<void>;
+
 export class NotificationService {
   private readonly repository: NotificationRepository;
   private readonly contactClient: UserContactClient;
   private readonly mailer: EmailSender;
+  private eventPublisher: NotificationEventPublisher | null;
 
   constructor(deps: {
     repository?: NotificationRepository;
     contactClient?: UserContactClient;
     mailer?: EmailSender;
+    eventPublisher?: NotificationEventPublisher;
   } = {}) {
     this.repository = deps.repository ?? notificationRepository;
     this.contactClient = deps.contactClient ?? userContactClient;
     this.mailer = deps.mailer ?? emailSender;
+    this.eventPublisher = deps.eventPublisher ?? null;
+  }
+
+  setEventPublisher(publisher: NotificationEventPublisher | null): void {
+    this.eventPublisher = publisher;
+  }
+
+  private async emitLifecycleEvent(event: NotificationLifecycleEvent): Promise<void> {
+    if (!this.eventPublisher) {
+      return;
+    }
+    try {
+      await this.eventPublisher(event);
+    } catch (error) {
+      logger.warn('Failed to publish notification lifecycle event', {
+        eventType: event.eventType,
+        notificationId: event.data.notificationId,
+        reason: error instanceof Error ? error.message : 'unknown',
+      });
+    }
   }
 
   async processEventMessage(
@@ -146,17 +192,34 @@ export class NotificationService {
         html: rendered.html,
       });
 
+      const sentAt = new Date();
       await this.repository.markStatus({
         id: record.id,
         status: 'SENT',
-        sentAt: new Date(),
+        sentAt,
         lastErrorCode: null,
         incrementAttempt: true,
+      });
+
+      const sentAtIso = sentAt.toISOString();
+      await this.emitLifecycleEvent({
+        eventId: randomUUID(),
+        eventType: 'notification.sent',
+        occurredAt: sentAtIso,
+        service: 'notification-service',
+        version: 1,
+        ...(intent.correlationId ? { correlationId: intent.correlationId } : {}),
+        data: {
+          userId: intent.recipientUserId,
+          notificationId: record.id,
+          sentAt: sentAtIso,
+        },
       });
 
       return { action: 'ack', status: 'SENT' };
     } catch {
       const errorCode = 'SMTP_OR_CONTACT_UNAVAILABLE';
+      const failedAt = new Date();
       await this.repository.markStatus({
         id: record.id,
         status: 'FAILED',
@@ -165,6 +228,21 @@ export class NotificationService {
       });
 
       if (retryCount >= maxRetries) {
+        const failedAtIso = failedAt.toISOString();
+        await this.emitLifecycleEvent({
+          eventId: randomUUID(),
+          eventType: 'notification.failed',
+          occurredAt: failedAtIso,
+          service: 'notification-service',
+          version: 1,
+          ...(intent.correlationId ? { correlationId: intent.correlationId } : {}),
+          data: {
+            userId: intent.recipientUserId,
+            notificationId: record.id,
+            errorCode,
+            failedAt: failedAtIso,
+          },
+        });
         return { action: 'dlq', reasonCode: errorCode };
       }
       return { action: 'retry', reasonCode: errorCode };

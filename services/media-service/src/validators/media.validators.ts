@@ -19,7 +19,22 @@ export const listMediaQuerySchema = z.object({
 
 export const contentQuerySchema = z.object({
   variant: z.enum(ALLOWED_VARIANTS).optional(),
+  download: z
+    .enum(['true', 'false', '1', '0'])
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
+  track: z.enum(['view']).optional(),
 });
+
+export const updateMediaBodySchema = z
+  .object({
+    originalFilename: z
+      .string()
+      .trim()
+      .min(1, 'originalFilename is required.')
+      .max(200, 'originalFilename must be at most 200 characters.'),
+  })
+  .strict();
 
 const variantResultSchema = z
   .object({

@@ -12,12 +12,15 @@ import { AppError, Errors } from './errors';
  * they are opaque random tokens whose hashes live in the database.
  */
 
+export type UserRole = 'USER' | 'ADMIN';
+
 export interface AccessTokenClaims {
   /** User id. */
   sub: string;
   /** Session id (AuthSession.id) so logout can revoke the exact session. */
   sid: string;
   email: string;
+  role: UserRole;
   typ: 'access';
 }
 
@@ -31,12 +34,15 @@ export function signAccessToken(input: {
   userId: string;
   sessionId: string;
   email: string;
+  role?: UserRole;
 }): SignedAccessToken {
+  const role: UserRole = input.role === 'ADMIN' ? 'ADMIN' : 'USER';
   const token = jwt.sign(
     {
       sub: input.userId,
       sid: input.sessionId,
       email: input.email,
+      role,
       typ: 'access',
     },
     config.JWT_SECRET,
@@ -93,10 +99,13 @@ export function verifyAccessToken(token: string): AccessTokenClaims {
     throw Errors.unauthenticated();
   }
 
+  const rawRole = (decoded as { role?: unknown }).role;
+  const role: UserRole = rawRole === 'ADMIN' ? 'ADMIN' : 'USER';
   return {
     sub: decoded.sub,
     sid: decoded.sid,
     email: decoded.email,
+    role,
     typ: 'access',
   };
 }

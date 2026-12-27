@@ -24,7 +24,7 @@ export const userContactClient: UserContactClient = {
     }
 
     const url = new URL(
-      `/api/v1/users/${encodeURIComponent(userId)}/notification-contact`,
+      `/internal/v1/users/${encodeURIComponent(userId)}/notification-contact`,
       config.USER_SERVICE_URL,
     );
     const controller = new AbortController();

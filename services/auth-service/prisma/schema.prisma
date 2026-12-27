@@ -17,6 +17,11 @@ datasource db {
 /// Lifecycle state of an account, separate from email verification.
 /// A newly registered account is ACTIVE but unverified; login is blocked until
 /// the email address is verified (see AuthService.login).
+enum UserRole {
+  USER
+  ADMIN
+}
+
 enum AccountStatus {
   ACTIVE
   SUSPENDED
@@ -42,6 +47,7 @@ model User {
   emailVerified   Boolean       @default(false) @map("email_verified")
   emailVerifiedAt DateTime?     @map("email_verified_at") @db.Timestamptz(6)
   accountStatus   AccountStatus @default(ACTIVE) @map("account_status")
+  role            UserRole      @default(USER)
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 

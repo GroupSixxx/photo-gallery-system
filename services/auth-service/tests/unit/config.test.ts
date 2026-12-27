@@ -34,6 +34,17 @@ describe('loadConfig', () => {
     expect(config.OUTBOX_CONFIRM_TIMEOUT_MS).toBe(10_000);
     expect(config.OUTBOX_CLAIM_LEASE_MS).toBe(30_000);
     expect(config.OUTBOX_RETENTION_DAYS).toBe(7);
+    expect(config.INTERNAL_SERVICE_TOKEN).toBeUndefined();
+  });
+
+  it('accepts an optional internal service token and rejects short values', () => {
+    const token = 'internal-service-token-at-least-32-characters';
+    expect(loadConfig({ ...validEnv, INTERNAL_SERVICE_TOKEN: token }).INTERNAL_SERVICE_TOKEN).toBe(
+      token,
+    );
+    expect(() => loadConfig({ ...validEnv, INTERNAL_SERVICE_TOKEN: 'short' })).toThrow(
+      /INTERNAL_SERVICE_TOKEN/,
+    );
   });
 
   it('coerces numeric and boolean strings and splits CORS origins', () => {

@@ -6,6 +6,7 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import { requestContext } from './middleware/request-context';
 import { authRouter } from './routes/auth.routes';
 import { healthRouter } from './routes/health.routes';
+import { internalRouter } from './routes/internal.routes';
 
 /**
  * Build the Express application.
@@ -29,7 +30,7 @@ export function createApp(): Express {
   app.use(
     cors({
       origin: config.corsOrigins.includes('*') ? true : config.corsOrigins,
-      methods: ['GET', 'POST'],
+      methods: ['GET', 'POST', 'PATCH'],
       allowedHeaders: ['Content-Type', 'Authorization'],
       credentials: false,
       maxAge: 600,
@@ -40,6 +41,7 @@ export function createApp(): Express {
 
   app.use('/health', healthRouter);
   app.use('/api/v1/auth', authRouter);
+  app.use('/internal/v1', internalRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
