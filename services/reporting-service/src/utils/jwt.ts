@@ -2,10 +2,13 @@ import jwt, { type JwtPayload, TokenExpiredError } from 'jsonwebtoken';
 import { config } from '../config';
 import { Errors } from './errors';
 
+export type UserRole = 'USER' | 'ADMIN';
+
 export interface AccessTokenClaims {
   sub: string;
   sid: string;
   email: string;
+  role: UserRole;
   typ: 'access';
 }
 
@@ -35,5 +38,7 @@ export function verifyAccessToken(token: string): AccessTokenClaims {
     throw Errors.unauthenticated();
   }
 
-  return { sub: decoded.sub, sid: decoded.sid, email: decoded.email, typ: 'access' };
+  const rawRole = (decoded as { role?: unknown }).role;
+  const role: UserRole = rawRole === 'ADMIN' ? 'ADMIN' : 'USER';
+  return { sub: decoded.sub, sid: decoded.sid, email: decoded.email, role, typ: 'access' };
 }

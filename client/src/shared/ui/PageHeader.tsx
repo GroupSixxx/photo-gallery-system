@@ -21,14 +21,14 @@ export function Breadcrumbs({
         {items.map((item, index) => {
           const isLast = index === items.length - 1;
           return (
-            <li key={`${item.label}-${index}`} className="inline-flex items-center gap-1">
+            <li key={`${item.label}-${index}`} className="inline-flex min-w-0 max-w-full items-center gap-1">
               {item.to && !isLast ? (
                 <Link to={item.to} className="rounded px-1 hover:text-brand-700 hover:underline">
                   {item.label}
                 </Link>
               ) : (
                 <span
-                  className={cn('px-1', isLast && 'font-medium text-slate-700')}
+                  className={cn('px-1', isLast && 'min-w-0 break-words [overflow-wrap:anywhere] font-medium text-slate-700')}
                   aria-current={isLast ? 'page' : undefined}
                 >
                   {item.label}
@@ -53,8 +53,10 @@ export interface PageHeaderProps {
 export function PageHeader({ title, description, actions, className }: PageHeaderProps): React.JSX.Element {
   return (
     <div className={cn('mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between', className)}>
-      <div className="min-w-0">
-        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl text-slate-900">{title}</h1>
+      <div className="min-w-0 flex-1">
+        <h1 className="break-words text-3xl font-bold tracking-tight text-slate-900 [overflow-wrap:anywhere] sm:text-4xl">
+          {title}
+        </h1>
         {description ? <p className="mt-2 text-base text-slate-500">{description}</p> : null}
       </div>
       {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}

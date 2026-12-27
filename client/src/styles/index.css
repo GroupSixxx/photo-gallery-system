@@ -201,6 +201,19 @@
   }
 }
 
+@media print {
+  aside, header, footer {
+    display: none !important;
+  }
+  main {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+  body {
+    background: #fff !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -221,5 +234,163 @@
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border-width: 0;
+  }
+}
+
+/* ── Global Dark Mode Theme ───────────────────────────────────────────── */
+html.dark {
+  color-scheme: dark;
+  --color-gallery-background: #0f1512;
+  --color-gallery-border: #26332c;
+
+  /* Invert neutral slate ramp so existing text/border utilities stay crisp */
+  --color-slate-50: #18211c;
+  --color-slate-100: #1f2b24;
+  --color-slate-200: #29382f;
+  --color-slate-300: #3c4f44;
+  --color-slate-400: #6f8478;
+  --color-slate-500: #90a499;
+  --color-slate-600: #b1c2b8;
+  --color-slate-700: #cedad3;
+  --color-slate-800: #e3ebe6;
+  --color-slate-900: #f2f6f3;
+  --color-slate-950: #ffffff;
+
+  /* Deepen subtle tinted surfaces while keeping emerald brand accents bright */
+  --color-brand-50: #132c22;
+  --color-brand-100: #193b2d;
+  --color-brand-200: #214e3b;
+  --color-brand-700: #34a779;
+
+  --color-gallery-blue-light: #16263d;
+  --color-gallery-yellow-light: #2e2612;
+
+  --color-rose-50: #2f1a1d;
+  --color-rose-100: #412126;
+  --color-rose-200: #5d2e35;
+  --color-rose-700: #f29ca0;
+  --color-red-50: #2f1a1d;
+  --color-red-100: #412126;
+  --color-red-200: #5d2e35;
+  --color-red-700: #f29ca0;
+
+  --shadow-gallery: 0 2px 8px rgb(0 0 0 / 28%), 0 12px 30px rgb(0 0 0 / 35%);
+}
+
+html.dark body {
+  background: #0f1512;
+  color: #f2f6f3;
+}
+
+html.dark ::selection {
+  background: #214e3b;
+  color: #e3f3ea;
+}
+
+/* Surface overrides for white cards, bars, dialogs, and overlays */
+html.dark .bg-white {
+  background-color: #161f1b;
+}
+html.dark .bg-white\/95 {
+  background-color: rgb(22 31 27 / 95%);
+}
+html.dark .bg-white\/90 {
+  background-color: rgb(22 31 27 / 90%);
+}
+html.dark .bg-white\/80 {
+  background-color: rgb(22 31 27 / 80%);
+}
+html.dark .bg-white\/75 {
+  background-color: rgb(22 31 27 / 75%);
+}
+html.dark .bg-white\/70 {
+  background-color: rgb(22 31 27 / 70%);
+}
+html.dark .bg-white\/60 {
+  background-color: rgb(22 31 27 / 60%);
+}
+
+/* Keep solid green/brand primary buttons crisp with white text */
+html.dark .bg-brand-700,
+html.dark .bg-brand-600 {
+  background-color: #1e7f5a;
+}
+html.dark .hover\:bg-brand-700:hover,
+html.dark .hover\:bg-brand-800:hover {
+  background-color: #176b4b;
+}
+
+/* Soft tinted status/KPI pills in dark mode */
+html.dark .bg-emerald-50 {
+  background-color: #132e22;
+}
+html.dark .text-emerald-700,
+html.dark .text-emerald-800 {
+  color: #6ee7b7;
+}
+html.dark .bg-amber-50 {
+  background-color: #2f240f;
+}
+html.dark .text-amber-700,
+html.dark .text-amber-800 {
+  color: #fcd34d;
+}
+html.dark .bg-sky-50 {
+  background-color: #12283d;
+}
+html.dark .text-sky-700,
+html.dark .text-sky-800 {
+  color: #7dd3fc;
+}
+
+/* Decorative headers, auth backdrop, and empty album art */
+html.dark .gallery-intro {
+  background: #132920;
+}
+html.dark .gallery-intro::before {
+  background: rgb(35 139 98 / 22%);
+}
+html.dark .gallery-intro::after {
+  background: rgb(245 201 79 / 14%);
+}
+html.dark .auth-wash {
+  background: radial-gradient(ellipse at 10% 12%, rgb(35 139 98 / 22%) 0%, transparent 42%),
+    radial-gradient(ellipse at 95% 80%, rgb(57 121 213 / 18%) 0%, transparent 36%),
+    radial-gradient(ellipse at 82% 8%, rgb(245 201 79 / 10%) 0%, transparent 28%), #0f1512;
+}
+html.dark .album-art {
+  background: #16263d;
+}
+html.dark .album-art::before {
+  background: rgb(35 139 98 / 26%);
+}
+html.dark .album-art::after {
+  background: rgb(245 201 79 / 18%);
+}
+
+/* Native controls & select dropdowns */
+html.dark input[type='date'],
+html.dark input[type='datetime-local'],
+html.dark .gallery-select {
+  color-scheme: dark;
+}
+html.dark .gallery-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%236ee7b7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+html.dark .gallery-select option {
+  color: #f2f6f3;
+  background: #161f1b;
+}
+html.dark .recharts-cartesian-grid line {
+  stroke: #29382f;
+}
+html.dark .recharts-text {
+  fill: #90a499;
+}
+
+@media print {
+  html.dark body {
+    background: #fff !important;
+    color: #202820 !important;
   }
 }

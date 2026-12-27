@@ -6,16 +6,26 @@ import {
   Dialog,
   FormField,
   Input,
+  Select,
   Textarea,
 } from '@/shared/ui';
+import { ALBUM_PURPOSE_OPTIONS, type AlbumPurpose } from '../api/albumsApi';
 import { albumFormSchema, type AlbumFormValues } from '../schemas/albumSchema';
 
 export interface AlbumFormDialogProps {
   open: boolean;
   onClose: () => void;
-  onSubmit: (values: { title: string; description: string | null }) => Promise<void> | void;
+  onSubmit: (values: {
+    title: string;
+    description: string | null;
+    purpose: AlbumPurpose;
+  }) => Promise<void> | void;
   mode: 'create' | 'edit';
-  initialValues?: { title: string; description: string | null };
+  initialValues?: {
+    title: string;
+    description: string | null;
+    purpose?: AlbumPurpose;
+  };
   loading?: boolean;
 }
 
@@ -32,6 +42,7 @@ export function AlbumFormDialog({
     defaultValues: {
       title: initialValues?.title ?? '',
       description: initialValues?.description ?? '',
+      purpose: initialValues?.purpose ?? 'OTHER',
     },
   });
 
@@ -40,12 +51,14 @@ export function AlbumFormDialog({
       form.reset({
         title: initialValues?.title ?? '',
         description: initialValues?.description ?? '',
+        purpose: initialValues?.purpose ?? 'OTHER',
       });
     }
-  }, [form, initialValues?.description, initialValues?.title, open]);
+  }, [form, initialValues?.description, initialValues?.purpose, initialValues?.title, open]);
 
   const titleId = `album-title-${mode}`;
   const descriptionId = `album-description-${mode}`;
+  const purposeId = `album-purpose-${mode}`;
 
   return (
     <Dialog
@@ -54,8 +67,8 @@ export function AlbumFormDialog({
       title={mode === 'create' ? 'Create album' : 'Edit album'}
       description={
         mode === 'create'
-          ? 'Organize related photos into a shared collection.'
-          : 'Update the title or description of this album.'
+          ? 'Organize related photos by purpose into a shared collection.'
+          : 'Update the title, purpose, or description of this album.'
       }
       footer={
         <>
@@ -74,6 +87,7 @@ export function AlbumFormDialog({
           onSubmit({
             title: values.title,
             description: values.description.trim().length > 0 ? values.description.trim() : null,
+            purpose: values.purpose,
           }),
         )}
         className="space-y-4"
@@ -91,6 +105,24 @@ export function AlbumFormDialog({
             invalid={Boolean(form.formState.errors.title)}
             {...form.register('title')}
           />
+        </FormField>
+
+        <FormField
+          label="Purpose"
+          htmlFor={purposeId}
+          error={form.formState.errors.purpose?.message}
+        >
+          <Select
+            id={purposeId}
+            invalid={Boolean(form.formState.errors.purpose)}
+            {...form.register('purpose')}
+          >
+            {ALBUM_PURPOSE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </Select>
         </FormField>
 
         <FormField

@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  compose-validate:
+    name: Validate Docker Compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml with .env.example
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          rm -f .env
+
+  client:
+    name: Frontend (React SPA)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  backend:
+    name: Backend (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: api-gateway
+            dir: services/api-gateway
+            prisma: false
+          - target: auth-service
+            dir: services/auth-service
+            prisma: true
+          - target: user-service
+            dir: services/user-service
+            prisma: true
+          - target: album-service
+            dir: services/album-service
+            prisma: true
+          - target: media-service
+            dir: services/media-service
+            prisma: true
+          - target: comment-service
+            dir: services/comment-service
+            prisma: true
+          - target: sharing-service
+            dir: services/sharing-service
+            prisma: true
+          - target: notification-service
+            dir: services/notification-service
+            prisma: true
+          - target: reporting-service
+            dir: services/reporting-service
+            prisma: true
+          - target: image-processing-worker
+            dir: workers/image-processing-worker
+            prisma: false
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.dir }}/package-lock.json
+      - run: npm ci
+      - if: matrix.prisma
+        run: npx prisma generate
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:unit
+      - run: npm run build
+
+  contracts:
+    name: Validate OpenAPI & AsyncAPI YAML
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pyyaml
+      - run: |
+          python -c "import yaml, pathlib; [yaml.safe_load(p.read_text(encoding='utf-8')) for p in pathlib.Path('docs/contracts').glob('*.yaml')]; print('Contracts YAML valid')"

@@ -65,7 +65,15 @@ function makeServiceMocks() {
     close: vi.fn(),
   };
 
-  return { repository, contactClient, mailer, service: new NotificationService({ repository, contactClient, mailer }) };
+  const eventPublisher = vi.fn().mockResolvedValue(undefined);
+
+  return {
+    repository,
+    contactClient,
+    mailer,
+    eventPublisher,
+    service: new NotificationService({ repository, contactClient, mailer, eventPublisher }),
+  };
 }
 
 describe('NotificationService & templates', () => {
@@ -91,8 +99,8 @@ describe('NotificationService & templates', () => {
     expect(repository.recordAndClaimEvent).not.toHaveBeenCalled();
   });
 
-  it('delivers email for media.processing_failed and marks SENT', async () => {
-    const { service, mailer, repository } = makeServiceMocks();
+  it('delivers email for media.processing_failed, marks SENT, and emits notification.sent', async () => {
+    const { service, mailer, repository, eventPublisher } = makeServiceMocks();
     const ownerId = randomUUID();
     const evt = makeEvent('media.processing_failed', {
       processingRequestId: randomUUID(),
@@ -106,6 +114,12 @@ describe('NotificationService & templates', () => {
     expect(result).toEqual({ action: 'ack', status: 'SENT' });
     expect(mailer.send).toHaveBeenCalledTimes(1);
     expect(repository.markStatus).toHaveBeenCalledWith(expect.objectContaining({ status: 'SENT' }));
+    expect(eventPublisher).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'notification.sent',
+        data: expect.objectContaining({ userId: ownerId }),
+      }),
+    );
   });
 
   it('skips self-notifications and public-only shares', async () => {
@@ -174,19 +188,27 @@ describe('NotificationService & templates', () => {
     );
   });
 
-  it('retries on SMTP failure and DLQs after max retries', async () => {
-    const { service, mailer } = makeServiceMocks();
+  it('retries on SMTP failure, DLQs after max retries, and emits notification.failed on terminal failure', async () => {
+    const { service, mailer, eventPublisher } = makeServiceMocks();
+    const ownerId = randomUUID();
     (mailer.send as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('SMTP down'));
     const evt = makeEvent('media.processing_failed', {
       processingRequestId: randomUUID(),
       mediaId: randomUUID(),
-      ownerId: randomUUID(),
+      ownerId,
       errorCode: 'IMAGE_CORRUPT',
       failedAt: '2026-12-22T07:00:00.000Z',
     });
 
     expect(await service.processEventMessage(evt, 0, 3)).toMatchObject({ action: 'retry' });
+    expect(eventPublisher).not.toHaveBeenCalled();
     expect(await service.processEventMessage(evt, 3, 3)).toMatchObject({ action: 'dlq' });
+    expect(eventPublisher).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'notification.failed',
+        data: expect.objectContaining({ userId: ownerId }),
+      }),
+    );
   });
 
   it('routes malformed JSON and invalid events to DLQ', async () => {

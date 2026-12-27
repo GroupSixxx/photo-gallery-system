@@ -80,6 +80,12 @@ export const Errors = {
   unauthenticated: (): AppError =>
     new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.'),
 
+  forbidden: (message = 'You do not have permission to perform this action.'): AppError =>
+    new AppError(403, 'FORBIDDEN', message),
+
+  notFound: (message = 'Resource not found.'): AppError =>
+    new AppError(404, 'NOT_FOUND', message),
+
   rateLimited: (): AppError =>
     new AppError(429, 'RATE_LIMITED', 'Too many requests. Please try again later.'),
 

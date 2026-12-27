@@ -14,6 +14,15 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum AlbumPurpose {
+  EXHIBITION
+  WEDDING
+  FRIENDS
+  INDIVIDUAL
+  GROUP
+  OTHER
+}
+
 enum AlbumOutboxEventStatus {
   PENDING
   PROCESSING
@@ -24,17 +33,19 @@ enum AlbumOutboxEventStatus {
 /// Album metadata owned by the Album Service. Soft deletion sets `deletedAt`
 /// and removes memberships in the same transaction as `album.deleted` outbox.
 model Album {
-  id          String    @id @default(uuid()) @db.Uuid
-  ownerId     String    @map("owner_id") @db.Uuid
-  title       String    @db.VarChar(120)
-  description String?   @db.VarChar(2000)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
+  id          String       @id @default(uuid()) @db.Uuid
+  ownerId     String       @map("owner_id") @db.Uuid
+  title       String       @db.VarChar(120)
+  description String?      @db.VarChar(2000)
+  purpose     AlbumPurpose @default(OTHER)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime?    @map("deleted_at") @db.Timestamptz(6)
 
   media AlbumMedia[]
 
   @@index([ownerId, deletedAt, createdAt(sort: Desc)], map: "idx_albums_owner_active_created")
+  @@index([ownerId, deletedAt, purpose], map: "idx_albums_owner_active_purpose")
   @@index([deletedAt], map: "idx_albums_deleted_at")
   @@map("albums")
 }

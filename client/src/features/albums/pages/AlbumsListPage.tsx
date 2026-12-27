@@ -6,6 +6,7 @@ import { formatDate } from '@/shared/lib/format';
 import { ROUTES } from '@/shared/lib/routes';
 import { getErrorMessage } from '@/shared/types/api';
 import {
+  Badge,
   Button,
   Card,
   CardContent,
@@ -21,16 +22,21 @@ import {
   useToast,
 } from '@/shared/ui';
 import {
+  ALBUM_PURPOSE_OPTIONS,
   albumQueryKeys,
   albumsApi,
+  formatAlbumPurpose,
+  type AlbumPurpose,
   type AlbumSortBy,
   type SortOrder,
 } from '../api/albumsApi';
+import { AlbumCardCover } from '../components/AlbumCardCover';
 import { AlbumFormDialog } from '../components/AlbumFormDialog';
 
 const PAGE_SIZE = 12;
 
 type SortOption = 'createdAt:desc' | 'createdAt:asc' | 'updatedAt:desc' | 'title:asc' | 'title:desc';
+type PurposeFilter = 'ALL' | AlbumPurpose;
 
 function parseSortOption(value: SortOption): { sortBy: AlbumSortBy; sortOrder: SortOrder } {
   const [sortBy, sortOrder] = value.split(':') as [AlbumSortBy, SortOrder];
@@ -40,13 +46,15 @@ function parseSortOption(value: SortOption): { sortBy: AlbumSortBy; sortOrder: S
 export function AlbumsListPage(): React.JSX.Element {
   const [page, setPage] = useState(1);
   const [sortOption, setSortOption] = useState<SortOption>('createdAt:desc');
+  const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>('ALL');
   const [createOpen, setCreateOpen] = useState(false);
 
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
   const { sortBy, sortOrder } = parseSortOption(sortOption);
-  const listParams = { page, pageSize: PAGE_SIZE, sortBy, sortOrder };
+  const purpose = purposeFilter === 'ALL' ? undefined : purposeFilter;
+  const listParams = { page, pageSize: PAGE_SIZE, purpose, sortBy, sortOrder };
 
   const albumsQuery = useQuery({
     queryKey: albumQueryKeys.list(listParams),
@@ -54,8 +62,11 @@ export function AlbumsListPage(): React.JSX.Element {
   });
 
   const createMutation = useMutation({
-    mutationFn: (values: { title: string; description: string | null }) =>
-      albumsApi.createAlbum(values),
+    mutationFn: (values: {
+      title: string;
+      description: string | null;
+      purpose: AlbumPurpose;
+    }) => albumsApi.createAlbum(values),
     onSuccess: () => {
       setCreateOpen(false);
       setPage(1);
@@ -79,9 +90,25 @@ export function AlbumsListPage(): React.JSX.Element {
     <div className="space-y-6">
       <PageHeader
         title="Albums"
-        description="Group photos into curated collections."
+        description="Group photos by purpose into curated collections."
         actions={
           <>
+            <Select
+              aria-label="Filter albums by purpose"
+              value={purposeFilter}
+              onChange={(event) => {
+                setPurposeFilter(event.target.value as PurposeFilter);
+                setPage(1);
+              }}
+              className="w-40"
+            >
+              <option value="ALL">All purposes</option>
+              {ALBUM_PURPOSE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </Select>
             <Select
               aria-label="Sort albums"
               value={sortOption}
@@ -120,13 +147,27 @@ export function AlbumsListPage(): React.JSX.Element {
       ) : albums.length === 0 ? (
         <EmptyState
           icon={<FolderOpen className="h-6 w-6" aria-hidden="true" />}
-          title="No albums yet"
-          description="Create an album to start organizing your photos."
+          title={
+            purposeFilter === 'ALL'
+              ? 'No albums yet'
+              : `No ${formatAlbumPurpose(purposeFilter).toLowerCase()} albums`
+          }
+          description={
+            purposeFilter === 'ALL'
+              ? 'Create an album to start organizing your photos.'
+              : 'Try switching purpose filters or create a new album.'
+          }
           action={
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Create album
-            </Button>
+            purposeFilter === 'ALL' ? (
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Create album
+              </Button>
+            ) : (
+              <Button variant="outline" onClick={() => setPurposeFilter('ALL')}>
+                Show all albums
+              </Button>
+            )
           }
         />
       ) : (
@@ -139,16 +180,9 @@ export function AlbumsListPage(): React.JSX.Element {
                 className="group rounded-3xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               >
                 <Card className="h-full overflow-hidden transition-[transform,box-shadow] duration-200 group-hover:-translate-y-1 group-hover:shadow-lg">
-                  <div aria-hidden="true" className="album-art relative flex aspect-[16/8] items-center justify-center overflow-hidden">
-                    <span className="flex h-16 w-16 items-center justify-center rounded-[1.5rem] bg-white/75 text-brand-700 shadow-gallery">
-                      <FolderOpen className="h-8 w-8" />
-                    </span>
-                  </div>
+                  <AlbumCardCover albumId={album.albumId} title={album.title} />
                   <CardHeader>
-                    <div className="flex items-start gap-3">
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
-                        <FolderOpen className="h-5 w-5" aria-hidden="true" />
-                      </span>
+                    <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <CardTitle className="truncate group-hover:text-brand-700">
                           {album.title}
@@ -157,6 +191,9 @@ export function AlbumsListPage(): React.JSX.Element {
                           Updated {formatDate(album.updatedAt)}
                         </CardDescription>
                       </div>
+                      <Badge variant="brand" className="shrink-0">
+                        {formatAlbumPurpose(album.purpose)}
+                      </Badge>
                     </div>
                   </CardHeader>
                   <CardContent>

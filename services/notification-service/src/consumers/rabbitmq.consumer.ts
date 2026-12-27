@@ -1,7 +1,10 @@
 import * as amqp from 'amqplib';
 import { config } from '../config';
 import { logger } from '../lib/logger';
-import { notificationService } from '../services/notification.service';
+import {
+  notificationService,
+  type NotificationLifecycleEvent,
+} from '../services/notification.service';
 import {
   computeRetryDelayMs,
   getDlqName,
@@ -23,7 +26,12 @@ const SUBSCRIPTIONS: QueueBinding[] = [
   {
     exchange: 'media.events',
     queue: 'q.notification-service.media-events',
-    routingKeys: ['media.processing_failed'],
+    routingKeys: ['media.processing_completed', 'media.processing_failed'],
+  },
+  {
+    exchange: 'album.events',
+    queue: 'q.notification-service.album-events',
+    routingKeys: ['album.media_added'],
   },
   {
     exchange: 'sharing.events',
@@ -87,6 +95,7 @@ export class NotificationConsumer {
     this.connection = conn;
     this.channel = ch;
     this.consumerTags = [];
+    notificationService.setEventPublisher((event) => this.publishNotificationEvent(event));
 
     for (const sub of SUBSCRIPTIONS) {
       await ch.assertExchange(sub.exchange, 'topic', { durable: true });
@@ -189,6 +198,28 @@ export class NotificationConsumer {
     }
   }
 
+  async publishNotificationEvent(event: NotificationLifecycleEvent): Promise<void> {
+    const ch = this.channel;
+    if (!ch) {
+      throw new Error('RabbitMQ channel is not ready');
+    }
+    const body = Buffer.from(JSON.stringify(event), 'utf8');
+    await new Promise<void>((resolve, reject) => {
+      ch.publish(
+        config.RABBITMQ_NOTIFICATION_EXCHANGE,
+        event.eventType,
+        body,
+        {
+          persistent: true,
+          contentType: 'application/json',
+          messageId: event.eventId,
+          correlationId: event.correlationId,
+        },
+        (err) => (err ? reject(err) : resolve()),
+      );
+    });
+  }
+
   private sendConfirmed(
     ch: AmqpChannel,
     queue: string,
@@ -258,6 +289,7 @@ export class NotificationConsumer {
         // Ignore already closed.
       }
     }
+    notificationService.setEventPublisher(null);
     this.channel = null;
     this.connection = null;
     this.consumerTags = [];

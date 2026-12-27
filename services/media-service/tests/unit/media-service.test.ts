@@ -366,6 +366,57 @@ describe('MediaService shared permissions and metadata editing', () => {
     ).rejects.toMatchObject({ statusCode: 403 });
     expect(repository.updateOriginalFilename).toHaveBeenCalledTimes(1);
   });
+
+  it('allows album owner to view a collaborator photo inside their own album', async () => {
+    const albumOwnerId = randomUUID();
+    const collaboratorId = randomUUID();
+    const albumId = randomUUID();
+    const mediaId = randomUUID();
+    const repository = {
+      findActiveById: vi.fn().mockResolvedValue({
+        id: mediaId,
+        ownerId: collaboratorId,
+        originAlbumId: null,
+        originalFilename: 'collab-photo.png',
+        mimeType: 'image/png',
+        sizeBytes: 33,
+        width: 16,
+        height: 16,
+        checksumSha256: 'a'.repeat(64),
+        originalObjectKey: `originals/${collaboratorId}/${mediaId}/original.png`,
+        status: 'READY',
+        processingRequestId: randomUUID(),
+        errorCode: null,
+        processedAt: new Date(),
+        deletedAt: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        variants: [],
+      }),
+    } as unknown as MediaRepository;
+
+    const service = new MediaService({
+      repository,
+      sharingClient: {
+        checkMediaAccess: vi.fn().mockResolvedValue({ allowed: false, effectivePermission: null }),
+        checkAlbumAccess: vi.fn().mockResolvedValue({ allowed: false, effectivePermission: null }),
+      },
+      albumClient: {
+        assertCanReferenceOriginAlbum: vi.fn(),
+        isMediaInAlbum: vi.fn().mockResolvedValue(true),
+        getAlbumMediaMembership: vi.fn().mockResolvedValue({ exists: true, ownerId: albumOwnerId }),
+      },
+    });
+
+    const dto = await service.getMediaMetadata({
+      mediaId,
+      callerId: albumOwnerId,
+      bearerToken: 'owner-token',
+      shareAlbumId: albumId,
+    });
+    expect(dto.mediaId).toBe(mediaId);
+    expect(dto.effectivePermission).toBe('VIEW');
+  });
 });
 
 describe('JWT verification', () => {

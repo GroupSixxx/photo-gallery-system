@@ -58,6 +58,8 @@ export interface FetchMediaBlobOptions {
   variant?: MediaVariantName;
   shareToken?: string;
   shareAlbumId?: string;
+  download?: boolean;
+  track?: 'view';
   signal?: AbortSignal;
 }
 
@@ -150,15 +152,16 @@ export const mediaApi = {
   },
 
   fetchMediaBlob(mediaId: string, options: FetchMediaBlobOptions = {}): Promise<Blob> {
-    const query: QueryParams | undefined = options.variant
-      ? { variant: options.variant }
-      : undefined;
+    const query: QueryParams = {};
+    if (options.variant) query.variant = options.variant;
+    if (options.download) query.download = 'true';
+    if (options.track) query.track = options.track;
     const headers: Record<string, string> = {};
     if (options.shareToken) headers['X-Share-Token'] = options.shareToken;
     if (options.shareAlbumId) headers['X-Share-Album-Id'] = options.shareAlbumId;
 
     return httpClient.fetchBlob(`/media-items/${encodeURIComponent(mediaId)}/content`, {
-      query,
+      query: Object.keys(query).length > 0 ? query : undefined,
       headers: Object.keys(headers).length > 0 ? headers : undefined,
       auth: options.shareToken ? false : true,
       signal: options.signal,

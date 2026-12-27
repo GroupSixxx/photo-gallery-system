@@ -1,6 +1,7 @@
 import { reportingEventSchema } from '../events/reporting-events.schema';
 import {
   reportingRepository,
+  type AdminOverviewDto,
   type ReportingRepository,
   type StorageBreakdownDto,
   type UserSummaryDto,
@@ -59,6 +60,18 @@ export class ReportingService {
 
   getSummary(userId: string): Promise<UserSummaryDto> {
     return this.repository.getUserSummary(userId);
+  }
+
+  getAdminOverview(): Promise<AdminOverviewDto> {
+    return this.repository.getAdminOverview();
+  }
+
+  recordReportExport(input: {
+    userId: string;
+    format: 'xlsx' | 'csv';
+    scope: 'USER' | 'ADMIN';
+  }): Promise<void> {
+    return this.repository.recordReportExport(input);
   }
 
   async getActivity(input: {

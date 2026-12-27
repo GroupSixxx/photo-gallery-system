@@ -76,6 +76,18 @@ export interface MediaRepository {
     deletedAt: Date;
     correlationId?: string;
   }): Promise<MediaItemWithVariants | null>;
+  recordAnalyticsEvent?(input: {
+    eventId: string;
+    eventType: 'media.viewed' | 'media.downloaded';
+    correlationId?: string;
+    occurredAt: Date;
+    payload: {
+      mediaId: string;
+      ownerId: string;
+      viewerId: string | null;
+      occurredAt: string;
+    };
+  }): Promise<void>;
   recordCompletedProcessing(input: RecordCompletedProcessingInput): Promise<CallbackOutcome>;
   recordFailedProcessing(input: RecordFailedProcessingInput): Promise<CallbackOutcome>;
 }
@@ -232,6 +244,19 @@ export const mediaRepository: MediaRepository = {
       });
 
       return updated;
+    });
+  },
+
+  async recordAnalyticsEvent(input): Promise<void> {
+    await prisma.mediaOutboxEvent.create({
+      data: {
+        eventId: input.eventId,
+        eventType: input.eventType,
+        eventVersion: 1,
+        correlationId: input.correlationId ?? null,
+        occurredAt: input.occurredAt,
+        payload: input.payload,
+      },
     });
   },
 

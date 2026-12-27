@@ -19,6 +19,7 @@ export const ROUTES = {
 
   notifications: '/notifications',
   reports: '/reports',
+  admin: '/admin',
 
   settingsProfile: '/settings/profile',
   settingsAccount: '/settings/account',

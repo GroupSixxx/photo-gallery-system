@@ -4,12 +4,34 @@ import type { DataResponse } from '@/shared/types/api';
 export type AlbumSortBy = 'createdAt' | 'updatedAt' | 'title';
 export type SortOrder = 'asc' | 'desc';
 export type AlbumPermission = 'VIEW' | 'COMMENT' | 'EDIT';
+export type AlbumPurpose =
+  | 'EXHIBITION'
+  | 'WEDDING'
+  | 'FRIENDS'
+  | 'INDIVIDUAL'
+  | 'GROUP'
+  | 'OTHER';
+
+export const ALBUM_PURPOSE_OPTIONS: Array<{ value: AlbumPurpose; label: string }> = [
+  { value: 'EXHIBITION', label: 'Exhibition' },
+  { value: 'WEDDING', label: 'Wedding' },
+  { value: 'FRIENDS', label: 'Friends' },
+  { value: 'INDIVIDUAL', label: 'Individual' },
+  { value: 'GROUP', label: 'Group' },
+  { value: 'OTHER', label: 'Other' },
+];
+
+export function formatAlbumPurpose(purpose?: AlbumPurpose | string): string {
+  const found = ALBUM_PURPOSE_OPTIONS.find((opt) => opt.value === purpose);
+  return found ? found.label : 'Other';
+}
 
 export interface AlbumDto {
   albumId: string;
   ownerId: string;
   title: string;
   description: string | null;
+  purpose?: AlbumPurpose;
   createdAt: string;
   updatedAt: string;
   effectivePermission?: AlbumPermission;
@@ -31,6 +53,7 @@ export interface ReorderAlbumMediaResult {
 export interface ListAlbumsParams {
   page?: number;
   pageSize?: number;
+  purpose?: AlbumPurpose;
   sortBy?: AlbumSortBy;
   sortOrder?: SortOrder;
 }
@@ -68,11 +91,13 @@ export interface AlbumMediaListResponse {
 export interface CreateAlbumInput {
   title: string;
   description?: string | null;
+  purpose?: AlbumPurpose;
 }
 
 export interface UpdateAlbumInput {
   title?: string;
   description?: string | null;
+  purpose?: AlbumPurpose;
 }
 
 export interface AlbumMutationOptions {
@@ -84,6 +109,7 @@ export const albumsApi = {
     const query: QueryParams = {
       page: params.page,
       pageSize: params.pageSize,
+      purpose: params.purpose,
       sortBy: params.sortBy,
       sortOrder: params.sortOrder,
     };
@@ -95,6 +121,7 @@ export const albumsApi = {
       body: {
         title: input.title,
         description: input.description ?? null,
+        purpose: input.purpose ?? 'OTHER',
       },
     });
     return response.data;

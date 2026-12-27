@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { config } from '../config';
+import { adminController } from '../controllers/admin.controller';
 import { authController } from '../controllers/auth.controller';
-import { authenticate } from '../middleware/authenticate';
+import { authenticate, requireRole } from '../middleware/authenticate';
 import { createRateLimiter } from '../middleware/rate-limit';
 import { validateBody } from '../middleware/validate';
 import {
@@ -91,3 +92,24 @@ authRouter.post(
 );
 
 authRouter.get('/me', authenticate, authController.me);
+
+// Admin-only user & active session management endpoints.
+authRouter.get('/admin/users', authenticate, requireRole('ADMIN'), adminController.listUsers);
+authRouter.patch(
+  '/admin/users/:userId/status',
+  authenticate,
+  requireRole('ADMIN'),
+  adminController.updateStatus,
+);
+authRouter.patch(
+  '/admin/users/:userId/role',
+  authenticate,
+  requireRole('ADMIN'),
+  adminController.updateRole,
+);
+authRouter.post(
+  '/admin/users/:userId/revoke-sessions',
+  authenticate,
+  requireRole('ADMIN'),
+  adminController.revokeSessions,
+);

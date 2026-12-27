@@ -1,6 +1,11 @@
 import { config } from '../config';
 import { Errors } from '../utils/errors';
 
+export interface AlbumMediaMembership {
+  exists: boolean;
+  ownerId: string | null;
+}
+
 export interface AlbumAccessClient {
   assertCanReferenceOriginAlbum(input: {
     albumId: string;
@@ -12,6 +17,11 @@ export interface AlbumAccessClient {
     mediaId: string;
     requestId?: string;
   }): Promise<boolean>;
+  getAlbumMediaMembership?(input: {
+    albumId: string;
+    mediaId: string;
+    requestId?: string;
+  }): Promise<AlbumMediaMembership>;
 }
 
 /**
@@ -56,9 +66,14 @@ export const albumAccessClient: AlbumAccessClient = {
     }
   },
 
-  async isMediaInAlbum({ albumId, mediaId, requestId }): Promise<boolean> {
+  async isMediaInAlbum(input): Promise<boolean> {
+    const membership = await this.getAlbumMediaMembership!(input);
+    return membership.exists;
+  },
+
+  async getAlbumMediaMembership({ albumId, mediaId, requestId }): Promise<AlbumMediaMembership> {
     if (!config.ALBUM_SERVICE_URL || !config.INTERNAL_SERVICE_TOKEN) {
-      return false;
+      return { exists: false, ownerId: null };
     }
 
     const url = new URL(
@@ -79,12 +94,17 @@ export const albumAccessClient: AlbumAccessClient = {
         signal: controller.signal,
       });
       if (!response.ok) {
-        return false;
+        return { exists: false, ownerId: null };
       }
-      const body = (await response.json()) as { data?: { exists?: unknown } };
-      return body.data?.exists === true;
+      const body = (await response.json()) as {
+        data?: { exists?: unknown; ownerId?: unknown };
+      };
+      return {
+        exists: body.data?.exists === true,
+        ownerId: typeof body.data?.ownerId === 'string' ? body.data.ownerId : null,
+      };
     } catch {
-      return false;
+      return { exists: false, ownerId: null };
     } finally {
       clearTimeout(timer);
     }

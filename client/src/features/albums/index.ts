@@ -1,9 +1,12 @@
 export {
+  ALBUM_PURPOSE_OPTIONS,
   albumQueryKeys,
   albumsApi,
+  formatAlbumPurpose,
   type AlbumDto,
   type AlbumMutationOptions,
   type AlbumPermission,
+  type AlbumPurpose,
   type AlbumListResponse,
   type AlbumMediaDto,
   type AlbumMediaListResponse,
@@ -15,5 +18,6 @@ export {
   type SortOrder,
   type UpdateAlbumInput,
 } from './api/albumsApi';
+export { AlbumCardCover, type AlbumCardCoverProps } from './components/AlbumCardCover';
 export { AlbumFormDialog, type AlbumFormDialogProps } from './components/AlbumFormDialog';
 export { AlbumMediaGrid, type AlbumMediaGridProps } from './components/AlbumMediaGrid';

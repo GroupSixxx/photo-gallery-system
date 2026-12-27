@@ -298,7 +298,7 @@ export class MediaService {
     );
 
     if (!access.allowed && input.shareAlbumId) {
-      const [albumAccess, inAlbum] = await Promise.all([
+      const [albumAccess, membership] = await Promise.all([
         this.checkAlbumShare(
           {
             albumId: input.shareAlbumId,
@@ -309,13 +309,32 @@ export class MediaService {
           },
           'VIEW',
         ),
-        this.albumClient.isMediaInAlbum({
-          albumId: input.shareAlbumId,
-          mediaId: item.id,
-          requestId: input.requestId,
-        }),
+        this.albumClient.getAlbumMediaMembership
+          ? this.albumClient.getAlbumMediaMembership({
+              albumId: input.shareAlbumId,
+              mediaId: item.id,
+              requestId: input.requestId,
+            })
+          : this.albumClient
+              .isMediaInAlbum({
+                albumId: input.shareAlbumId,
+                mediaId: item.id,
+                requestId: input.requestId,
+              })
+              .then((exists) => ({ exists, ownerId: null })),
       ]);
-      if (albumAccess.allowed && inAlbum) {
+
+      const isAlbumOwner =
+        Boolean(input.callerId) &&
+        membership.ownerId !== null &&
+        membership.ownerId.toLowerCase() === input.callerId!.toLowerCase();
+
+      if (membership.exists && isAlbumOwner) {
+        access = {
+          allowed: true,
+          effectivePermission: 'VIEW',
+        };
+      } else if (albumAccess.allowed && membership.exists) {
         access = {
           allowed: true,
           effectivePermission: albumAccess.effectivePermission ?? 'VIEW',
@@ -354,6 +373,7 @@ export class MediaService {
     requestId?: string;
   }): Promise<MediaItemDto> {
     const { item, effectivePermission } = await this.resolveMediaAccess(input);
+    await this.emitAnalyticsEvent('media.viewed', item, input.callerId, input.requestId);
     return toMediaItemDto(item, effectivePermission);
   }
 
@@ -422,6 +442,36 @@ export class MediaService {
     return toMediaItemDto(updated, 'EDIT');
   }
 
+  private async emitAnalyticsEvent(
+    eventType: 'media.viewed' | 'media.downloaded',
+    item: MediaItemWithVariants,
+    viewerId: string | null,
+    requestId?: string,
+  ): Promise<void> {
+    if (!this.repository.recordAnalyticsEvent) return;
+    const now = new Date();
+    try {
+      await this.repository.recordAnalyticsEvent({
+        eventId: randomUUID(),
+        eventType,
+        correlationId: requestId,
+        occurredAt: now,
+        payload: {
+          mediaId: item.id,
+          ownerId: item.ownerId,
+          viewerId,
+          occurredAt: now.toISOString(),
+        },
+      });
+    } catch (error) {
+      logger.warn('Failed to enqueue media analytics event', {
+        mediaId: item.id,
+        eventType,
+        reason: error instanceof Error ? error.message : 'unknown',
+      });
+    }
+  }
+
   async getMediaContent(input: {
     mediaId: string;
     callerId: string | null;
@@ -430,6 +480,8 @@ export class MediaService {
     shareAlbumId?: string;
     requestId?: string;
     variant?: MediaVariantName;
+    download?: boolean;
+    trackView?: boolean;
   }): Promise<{
     stream: StoredObjectStream;
     mimeType: string;
@@ -437,6 +489,12 @@ export class MediaService {
     filename: string;
   }> {
     const { item } = await this.resolveMediaAccess(input);
+
+    if (input.download) {
+      await this.emitAnalyticsEvent('media.downloaded', item, input.callerId, input.requestId);
+    } else if (input.trackView && input.variant !== 'thumbnail') {
+      await this.emitAnalyticsEvent('media.viewed', item, input.callerId, input.requestId);
+    }
 
     let objectKey = item.originalObjectKey;
     let mimeType = item.mimeType;

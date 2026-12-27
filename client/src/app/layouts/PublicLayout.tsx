@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { Link, Outlet } from 'react-router-dom';
 import { useAuth } from '@/shared/auth';
 import { ROUTES } from '@/shared/lib/routes';
+import { ThemeToggle } from '@/shared/theme';
 import { FullPageSpinner } from '@/shared/ui';
 
 /** Layout for unauthenticated public pages such as shared link previews. */
@@ -20,6 +21,7 @@ export function PublicLayout(): React.JSX.Element {
             Photo Gallery
           </Link>
           <nav aria-label="Account" className="flex items-center gap-2 text-sm">
+            <ThemeToggle />
             {isAuthenticated ? (
               <Link
                 to={ROUTES.gallery}

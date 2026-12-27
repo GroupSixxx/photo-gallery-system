@@ -32,6 +32,9 @@ model UserSummaryMetric {
   activeShareCount      Int      @default(0) @map("active_share_count")
   notificationSentCount Int      @default(0) @map("notification_sent_count")
   notificationFailCount Int      @default(0) @map("notification_fail_count")
+  mediaViewCount        Int      @default(0) @map("media_view_count")
+  mediaDownloadCount    Int      @default(0) @map("media_download_count")
+  albumViewCount        Int      @default(0) @map("album_view_count")
   updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("user_summary_metrics")
@@ -53,6 +56,8 @@ model DailyActivityMetric {
 model AlbumProjection {
   albumId   String    @id @map("album_id") @db.Uuid
   ownerId   String    @map("owner_id") @db.Uuid
+  purpose   String    @default("OTHER") @db.VarChar(32)
+  viewCount Int       @default(0) @map("view_count")
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
 
   @@index([ownerId], map: "idx_album_projections_owner")
@@ -66,6 +71,8 @@ model MediaProjection {
   sizeBytes        BigInt    @default(0) @map("size_bytes")
   variantSizeBytes BigInt    @default(0) @map("variant_size_bytes")
   status           String    @default("PENDING") @db.VarChar(32)
+  viewCount        Int       @default(0) @map("view_count")
+  downloadCount    Int       @default(0) @map("download_count")
   deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
 
   @@index([ownerId, deletedAt], map: "idx_media_projections_owner_active")
@@ -88,4 +95,16 @@ model CommentProjection {
 
   @@index([authorId], map: "idx_comment_projections_author")
   @@map("comment_projections")
+}
+
+model ReportExportLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  scope     String   @default("USER") @db.VarChar(16)
+  format    String   @db.VarChar(16)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId, createdAt(sort: Desc)], map: "idx_report_export_logs_user_created")
+  @@index([createdAt(sort: Desc)], map: "idx_report_export_logs_created")
+  @@map("report_export_logs")
 }

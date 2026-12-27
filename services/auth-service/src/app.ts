@@ -30,7 +30,7 @@ export function createApp(): Express {
   app.use(
     cors({
       origin: config.corsOrigins.includes('*') ? true : config.corsOrigins,
-      methods: ['GET', 'POST'],
+      methods: ['GET', 'POST', 'PATCH'],
       allowedHeaders: ['Content-Type', 'Authorization'],
       credentials: false,
       maxAge: 600,

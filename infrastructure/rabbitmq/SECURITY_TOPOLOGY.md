@@ -13,7 +13,7 @@ using the matrix below (`configure` / `write` / `read` regexes on vhost `/`).
 | `image_processing_worker` | `^q\.image-processing-worker\.` | `^q\.image-processing-worker\.` | `^(media\.events\|q\.image-processing-worker\.)` |
 | `comment_service` | `^(comment\.events\|q\.comment-service\.)` | `^(comment\.events\|q\.comment-service\.)` | `^(album\.events\|media\.events\|q\.comment-service\.)` |
 | `sharing_service` | `^(sharing\.events\|q\.sharing-service\.)` | `^(sharing\.events\|q\.sharing-service\.)` | `^(album\.events\|media\.events\|q\.sharing-service\.)` |
-| `notification_service` | `^(notification\.events\|q\.notification-service\.)` | `^(notification\.events\|q\.notification-service\.)` | `^(media\.events\|comment\.events\|sharing\.events\|q\.notification-service\.)` |
+| `notification_service` | `^(notification\.events\|q\.notification-service\.)` | `^(notification\.events\|q\.notification-service\.)` | `^(album\.events\|media\.events\|comment\.events\|sharing\.events\|q\.notification-service\.)` |
 | `reporting_service` | `^q\.reporting-service\.` | `^q\.reporting-service\.` | `^(auth\|album\|media\|comment\|sharing\|notification)\.events$\|^q\.reporting-service\.` |
 
 ## Shared Consumer Retry / DLQ Baseline (D-06)

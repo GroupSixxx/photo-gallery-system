@@ -124,6 +124,7 @@ export function ProfilePage(): React.JSX.Element {
             <h2 className="truncate text-lg font-semibold text-slate-900">{displayLabel}</h2>
             <p className="truncate text-sm text-slate-500">{user?.email}</p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
+              {user?.role === 'ADMIN' ? <Badge variant="brand">Admin</Badge> : null}
               {user?.emailVerified ? (
                 <Badge variant="success">Email verified</Badge>
               ) : (

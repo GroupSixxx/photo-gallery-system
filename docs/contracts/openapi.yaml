@@ -1,0 +1,732 @@
+openapi: 3.1.0
+info:
+  title: Photo Gallery System API
+  version: 1.0.0
+  description: >
+    Unified REST contract exposed via the Nginx edge (http://localhost:8080)
+    and stateless API Gateway (/api/v1/*). Internal-only /internal/v1/* routes
+    are never exposed publicly (edge returns 404).
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local Docker Compose Nginx + API Gateway edge
+tags:
+  - name: Auth
+  - name: Users
+  - name: Albums
+  - name: Media
+  - name: Comments
+  - name: Sharing
+  - name: Notifications
+  - name: Reports
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    shareTokenHeader:
+      type: apiKey
+      in: header
+      name: X-Share-Token
+    shareAlbumHeader:
+      type: apiKey
+      in: header
+      name: X-Share-Album-Id
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: {}
+            requestId: { type: ['string', 'null'] }
+    UserRole:
+      type: string
+      enum: [USER, ADMIN]
+    AlbumPurpose:
+      type: string
+      enum: [EXHIBITION, WEDDING, FRIENDS, INDIVIDUAL, GROUP, OTHER]
+    MediaStatus:
+      type: string
+      enum: [PENDING, PROCESSING, READY, FAILED]
+    SharePermission:
+      type: string
+      enum: [VIEW, COMMENT, EDIT]
+    AlbumDto:
+      type: object
+      properties:
+        albumId: { type: string, format: uuid }
+        ownerId: { type: string, format: uuid }
+        title: { type: string, maxLength: 120 }
+        description: { type: ['string', 'null'], maxLength: 2000 }
+        purpose: { $ref: '#/components/schemas/AlbumPurpose' }
+        effectivePermission: { $ref: '#/components/schemas/SharePermission' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    MediaItemDto:
+      type: object
+      properties:
+        mediaId: { type: string, format: uuid }
+        ownerId: { type: string, format: uuid }
+        originAlbumId: { type: ['string', 'null'], format: uuid }
+        originalFilename: { type: string }
+        mimeType: { type: string, enum: [image/jpeg, image/png, image/webp] }
+        sizeBytes: { type: integer }
+        width: { type: integer }
+        height: { type: integer }
+        status: { $ref: '#/components/schemas/MediaStatus' }
+        errorCode: { type: ['string', 'null'] }
+        variants:
+          type: array
+          items:
+            type: object
+            properties:
+              variant: { type: string, enum: [thumbnail, display] }
+              mimeType: { type: string }
+              width: { type: integer }
+              height: { type: integer }
+              sizeBytes: { type: integer }
+        processedAt: { type: ['string', 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ShareDto:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        resourceType: { type: string, enum: [ALBUM, MEDIA] }
+        resourceId: { type: string, format: uuid }
+        ownerId: { type: string, format: uuid }
+        recipientUserId: { type: ['string', 'null'], format: uuid }
+        permission: { $ref: '#/components/schemas/SharePermission' }
+        isPublic: { type: boolean }
+        expiresAt: { type: ['string', 'null'], format: date-time }
+        revokedAt: { type: ['string', 'null'], format: date-time }
+        status: { type: string, enum: [active, expired, revoked] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new USER account (email verification sent via Mailpit)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+      responses:
+        '201': { description: Created unverified user }
+        '400': { description: Validation error }
+        '409': { description: Email already registered }
+  /auth/verify-email:
+    post:
+      tags: [Auth]
+      summary: Verify account email with single-use token
+      responses:
+        '200': { description: Verified }
+        '400': { description: Invalid or expired token }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate and issue HS256 JWT (with role) + opaque refresh token
+      responses:
+        '200': { description: Authenticated }
+        '401': { description: Invalid credentials }
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate refresh token and issue new access token
+      responses:
+        '200': { description: Rotated }
+        '401': { description: Invalid or reused token }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current authenticated user identity and role
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: User profile }
+        '401': { description: Unauthenticated }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke current session
+      responses:
+        '200': { description: Logged out }
+  /auth/logout-all:
+    post:
+      tags: [Auth]
+      summary: Revoke all sessions for the current user
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: All sessions revoked }
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      summary: Request password reset email via Mailpit
+      responses:
+        '200': { description: Reset email queued if account exists }
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: Reset password with single-use token
+      responses:
+        '200': { description: Password reset }
+  /auth/admin/users:
+    get:
+      tags: [Auth]
+      summary: List all users with active session counts and online status (ADMIN role required)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: role
+          in: query
+          schema: { $ref: '#/components/schemas/UserRole' }
+        - name: status
+          in: query
+          schema: { type: string, enum: [ACTIVE, SUSPENDED, DISABLED] }
+      responses:
+        '200': { description: User directory with summary counts }
+        '403': { description: Forbidden for USER role }
+  /auth/admin/users/{userId}/status:
+    patch:
+      tags: [Auth]
+      summary: Suspend, disable, or reactivate a user account (ADMIN role required)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accountStatus]
+              properties:
+                accountStatus: { type: string, enum: [ACTIVE, SUSPENDED, DISABLED] }
+      responses:
+        '200': { description: Updated account status and revoked session count }
+        '400': { description: Cannot suspend or disable own admin account }
+        '403': { description: Forbidden for USER role }
+  /auth/admin/users/{userId}/role:
+    patch:
+      tags: [Auth]
+      summary: Promote or demote a user role (ADMIN role required)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/UserRole' }
+      responses:
+        '200': { description: Updated role }
+        '400': { description: Cannot remove ADMIN role from own account }
+        '403': { description: Forbidden for USER role }
+  /auth/admin/users/{userId}/revoke-sessions:
+    post:
+      tags: [Auth]
+      summary: Revoke all active sessions for a user (ADMIN role required)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Count of revoked sessions }
+        '403': { description: Forbidden for USER role }
+  /users/me:
+    get:
+      tags: [Users]
+      summary: Get own profile
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Profile }
+    patch:
+      tags: [Users]
+      summary: Update displayName and bio
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Updated profile }
+  /users/me/preferences:
+    get:
+      tags: [Users]
+      summary: Get own notification preferences
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Preferences }
+    patch:
+      tags: [Users]
+      summary: Update own notification preferences
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Updated preferences }
+  /users/{userId}:
+    get:
+      tags: [Users]
+      summary: Get public profile by UUID
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Public profile }
+        '404': { description: Not found }
+  /albums:
+    get:
+      tags: [Albums]
+      summary: List own albums (filterable by purpose)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: purpose
+          in: query
+          schema: { $ref: '#/components/schemas/AlbumPurpose' }
+        - name: sortBy
+          in: query
+          schema: { type: string, enum: [createdAt, updatedAt, title], default: createdAt }
+        - name: sortOrder
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
+      responses:
+        '200': { description: Paginated album list }
+    post:
+      tags: [Albums]
+      summary: Create album with optional purpose
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, maxLength: 120 }
+                description: { type: ['string', 'null'], maxLength: 2000 }
+                purpose: { $ref: '#/components/schemas/AlbumPurpose' }
+      responses:
+        '201': { description: Created album }
+  /albums/{albumId}:
+    get:
+      tags: [Albums]
+      summary: Get album details (owner, shared user, or public share token); emits album.viewed
+      security: [{ bearerAuth: [] }, { shareTokenHeader: [] }]
+      parameters:
+        - name: albumId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Album metadata with effectivePermission }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '404': { description: Not found }
+    patch:
+      tags: [Albums]
+      summary: Update album title, description, or purpose (owner or EDIT share)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: albumId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Updated album }
+    delete:
+      tags: [Albums]
+      summary: Soft-delete album (owner only)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: albumId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Deleted }
+  /albums/{albumId}/media:
+    get:
+      tags: [Albums]
+      summary: List ordered media memberships inside an album
+      security: [{ bearerAuth: [] }, { shareTokenHeader: [] }]
+      parameters:
+        - name: albumId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200': { description: Paginated album media memberships }
+    post:
+      tags: [Albums]
+      summary: Attach media item to album (owner or EDIT share with own media)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: albumId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201': { description: Attached }
+  /albums/{albumId}/media/order:
+    put:
+      tags: [Albums]
+      summary: Replace authoritative media ordering inside an album
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: albumId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Reordered }
+  /albums/{albumId}/media/{mediaId}:
+    delete:
+      tags: [Albums]
+      summary: Detach media item from album
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: albumId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: mediaId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Detached }
+  /media-items:
+    get:
+      tags: [Media]
+      summary: List authenticated user's media items (uses limit pagination)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, maximum: 100, default: 20 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/MediaStatus' }
+      responses:
+        '200': { description: Paginated media list }
+    post:
+      tags: [Media]
+      summary: Upload JPEG/PNG/WebP image (max 20 MB, field name "file")
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Uploaded and queued for processing }
+  /media-items/{mediaId}:
+    get:
+      tags: [Media]
+      summary: Get media metadata (emits media.viewed)
+      security: [{ bearerAuth: [] }, { shareTokenHeader: [] }]
+      parameters:
+        - name: mediaId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Media metadata }
+    patch:
+      tags: [Media]
+      summary: Rename media display filename (owner or EDIT share)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: mediaId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Updated media }
+    delete:
+      tags: [Media]
+      summary: Soft-delete media item and delete MinIO objects (owner only)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: mediaId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Deleted }
+  /media-items/{mediaId}/content:
+    get:
+      tags: [Media]
+      summary: Stream original or Sharp-generated WebP variant from MinIO
+      security: [{ bearerAuth: [] }, { shareTokenHeader: [] }]
+      parameters:
+        - name: mediaId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: variant
+          in: query
+          schema: { type: string, enum: [thumbnail, display] }
+        - name: download
+          in: query
+          description: When true, sends Content-Disposition attachment and emits media.downloaded
+          schema: { type: boolean, default: false }
+        - name: track
+          in: query
+          schema: { type: string, enum: [view] }
+      responses:
+        '200': { description: Binary image stream }
+  /comments:
+    get:
+      tags: [Comments]
+      summary: List comments or replies for an ALBUM or MEDIA target
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: targetType
+          in: query
+          required: true
+          schema: { type: string, enum: [ALBUM, MEDIA] }
+        - name: targetId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: parentId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: topLevelOnly
+          in: query
+          schema: { type: boolean }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200': { description: Paginated comments }
+    post:
+      tags: [Comments]
+      summary: Create comment or reply (owner or COMMENT/EDIT share)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Created comment }
+  /comments/{commentId}:
+    patch:
+      tags: [Comments]
+      summary: Update own comment
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: commentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Updated comment }
+    delete:
+      tags: [Comments]
+      summary: Delete own comment
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: commentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Deleted }
+  /sharing/shares:
+    get:
+      tags: [Sharing]
+      summary: List outgoing shares created by the current user
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Paginated outgoing shares }
+    post:
+      tags: [Sharing]
+      summary: Create direct user share or expiring public link (raw shareToken returned once)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Created share }
+  /sharing/shares/incoming:
+    get:
+      tags: [Sharing]
+      summary: List incoming shares granted to the current user
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Paginated incoming shares }
+  /sharing/shares/{shareId}:
+    patch:
+      tags: [Sharing]
+      summary: Update share permission or expiration
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Updated share }
+    delete:
+      tags: [Sharing]
+      summary: Revoke share grant or public link
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Revoked share }
+  /sharing/public/resolve:
+    post:
+      tags: [Sharing]
+      summary: Resolve an opaque public shareToken (passed in JSON body, never URL query)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shareToken]
+              properties:
+                shareToken: { type: string }
+                resourceType: { type: string, enum: [ALBUM, MEDIA] }
+                resourceId: { type: string, format: uuid }
+      responses:
+        '200': { description: Valid public share metadata }
+        '403': { description: Share expired (SHARE_EXPIRED) }
+        '404': { description: Share not found or revoked }
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: List authenticated user's notifications
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+        - name: unreadOnly
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200': { description: Paginated notifications }
+  /notifications/{notificationId}/read:
+    patch:
+      tags: [Notifications]
+      summary: Mark a notification as read
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Updated notification }
+  /reports/summary:
+    get:
+      tags: [Reports]
+      summary: User-scoped summary metrics (counts, storage, views, downloads)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Summary metrics }
+  /reports/storage:
+    get:
+      tags: [Reports]
+      summary: Storage breakdown by MIME type, processing status, and album purpose
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Storage and album-purpose breakdowns }
+  /reports/activity:
+    get:
+      tags: [Reports]
+      summary: Paginated UTC daily activity metrics
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, maximum: 100, default: 30 }
+      responses:
+        '200': { description: Daily activity rows }
+  /reports/export:
+    get:
+      tags: [Reports]
+      summary: Download user report as Excel (.xlsx) or UTF-8 CSV
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: format
+          in: query
+          schema: { type: string, enum: [xlsx, csv], default: xlsx }
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        '200': { description: Binary .xlsx or text/csv file download }
+  /reports/admin/overview:
+    get:
+      tags: [Reports]
+      summary: System-wide aggregate overview, exports, MIME/status breakdowns, daily activity, and per-user metrics (ADMIN role required)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: System-wide aggregates }
+        '403': { description: Forbidden for USER role }
+  /reports/admin/export:
+    get:
+      tags: [Reports]
+      summary: Download system-wide analytics report as Excel (.xlsx) or CSV (ADMIN role required)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: format
+          in: query
+          schema: { type: string, enum: [xlsx, csv], default: xlsx }
+      responses:
+        '200': { description: Binary .xlsx or text/csv system analytics report }
+        '403': { description: Forbidden for USER role }

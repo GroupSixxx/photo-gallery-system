@@ -1,4 +1,4 @@
-import { Prisma, type Album } from '@prisma/client';
+import { Prisma, type Album, type AlbumPurpose } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import type { DbClient } from './types';
 
@@ -10,6 +10,7 @@ export interface CreateAlbumInput {
   ownerId: string;
   title: string;
   description: string | null;
+  purpose: AlbumPurpose;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -17,11 +18,13 @@ export interface CreateAlbumInput {
 export interface UpdateAlbumInput {
   title?: string;
   description?: string | null;
+  purpose?: AlbumPurpose;
   updatedAt: Date;
 }
 
 export interface ListAlbumsInput {
   ownerId: string;
+  purpose?: AlbumPurpose;
   skip: number;
   take: number;
   sortBy: AlbumSortField;
@@ -72,6 +75,7 @@ export const albumRepository = {
         owner_id AS "ownerId",
         title,
         description,
+        purpose,
         created_at AS "createdAt",
         updated_at AS "updatedAt",
         deleted_at AS "deletedAt"
@@ -90,6 +94,7 @@ export const albumRepository = {
         ownerId: input.ownerId,
         title: input.title,
         description: input.description,
+        purpose: input.purpose,
         createdAt: input.createdAt,
         updatedAt: input.updatedAt,
       },
@@ -106,6 +111,7 @@ export const albumRepository = {
       data: {
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
         updatedAt: input.updatedAt,
       },
     });
@@ -126,6 +132,7 @@ export const albumRepository = {
     const where: Prisma.AlbumWhereInput = {
       ownerId: input.ownerId,
       deletedAt: null,
+      ...(input.purpose ? { purpose: input.purpose } : {}),
     };
     const [items, total] = await Promise.all([
       prisma.album.findMany({

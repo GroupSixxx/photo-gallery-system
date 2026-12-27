@@ -1,6 +1,7 @@
 import { Suspense, useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   BarChart3,
   Bell,
   FolderOpen,
@@ -9,16 +10,19 @@ import {
   Menu,
   Settings,
   Share2,
+  ShieldCheck,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/shared/auth';
 import { ROUTES } from '@/shared/lib/routes';
 import { cn } from '@/shared/lib/cn';
-import { Avatar, DropdownMenu, FullPageSpinner } from '@/shared/ui';
+import { ThemeToggle } from '@/shared/theme';
+import { Avatar, Badge, DropdownMenu, FullPageSpinner } from '@/shared/ui';
 import { useUnreadNotifications } from '@/features/notifications/hooks/useUnreadNotifications';
 
-const navigationItems = [
+const userNavigationItems = [
   { label: 'Gallery', to: ROUTES.gallery, icon: Images },
   { label: 'Albums', to: ROUTES.albums, icon: FolderOpen },
   { label: 'Shared', to: ROUTES.shared, icon: Share2 },
@@ -26,11 +30,20 @@ const navigationItems = [
   { label: 'Reports', to: ROUTES.reports, icon: BarChart3 },
 ] as const;
 
+const adminNavigationItems = [
+  { label: 'Overview', to: ROUTES.admin, tab: 'overview', icon: ShieldCheck },
+  { label: 'Users', to: `${ROUTES.admin}?tab=users`, tab: 'users', icon: Users },
+  { label: 'Analytics', to: `${ROUTES.admin}?tab=analytics`, tab: 'analytics', icon: Activity },
+] as const;
+
 export function AppLayout(): React.JSX.Element {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const unreadCount = useUnreadNotifications().data?.meta.total ?? 0;
+  const isAdmin = user?.role === 'ADMIN';
+  const unreadQuery = useUnreadNotifications();
+  const unreadCount = isAdmin ? 0 : (unreadQuery.data?.meta.total ?? 0);
 
   async function handleLogout(): Promise<void> {
     await logout();
@@ -38,10 +51,35 @@ export function AppLayout(): React.JSX.Element {
   }
 
   const displayName = user?.email ?? 'Account';
+  const homeRoute = isAdmin ? ROUTES.admin : ROUTES.gallery;
+  const activeAdminTab = new URLSearchParams(location.search).get('tab') ?? 'overview';
 
-  const navLinks = (
+  const navLinks = isAdmin ? (
+    <nav aria-label="Admin navigation" className="flex flex-col gap-1.5">
+      {adminNavigationItems.map((item) => {
+        const Icon = item.icon;
+        const isActive = location.pathname === ROUTES.admin && activeAdminTab === item.tab;
+        return (
+          <Link
+            key={item.tab}
+            to={item.to}
+            onClick={() => setMobileOpen(false)}
+            className={cn(
+              'inline-flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-medium transition-colors',
+              isActive
+                ? 'bg-brand-50 text-brand-700'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+            )}
+          >
+            <Icon className="h-5 w-5" aria-hidden="true" />
+            {item.label}
+          </Link>
+        );
+      })}
+    </nav>
+  ) : (
     <nav aria-label="Primary" className="flex flex-col gap-1.5">
-      {navigationItems.map((item) => {
+      {userNavigationItems.map((item) => {
         const Icon = item.icon;
         return (
           <NavLink
@@ -73,27 +111,27 @@ export function AppLayout(): React.JSX.Element {
   return (
     <div className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-gallery-border bg-white px-4 py-7 lg:flex">
-        <Link to={ROUTES.gallery} className="mb-10 inline-flex items-center gap-3 px-2 text-lg font-bold tracking-tight text-slate-900">
+        <Link to={homeRoute} className="mb-10 inline-flex items-center gap-3 px-2 text-lg font-bold tracking-tight text-slate-900">
           <img src="/favicon.svg" alt="" className="h-11 w-11 shrink-0" />
           <span>Photo Gallery</span>
         </Link>
-        <p className="mb-3 px-4 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Workspace</p>
+        <p className="mb-3 px-4 text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
+          {isAdmin ? 'Administration' : 'Workspace'}
+        </p>
         {navLinks}
-        <div aria-hidden="true" className="mt-auto flex gap-1.5 px-4">
-          <span className="h-1 w-8 rounded-full bg-brand-500" />
-          <span className="h-1 w-5 rounded-full bg-gallery-blue" />
-          <span className="h-1 w-3 rounded-full bg-gallery-yellow" />
-        </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 border-b border-gallery-border bg-white/95 backdrop-blur">
           <div className="mx-auto flex h-16 max-w-[100rem] items-center justify-between gap-4 px-4 sm:px-7 xl:px-10">
-            <Link to={ROUTES.gallery} className="inline-flex items-center gap-2 font-bold text-slate-900 lg:hidden">
+            <Link to={homeRoute} className="inline-flex items-center gap-2 font-bold text-slate-900 lg:hidden">
               <img src="/favicon.svg" alt="" className="h-9 w-9 shrink-0" />
               Photo Gallery
             </Link>
-            <span className="hidden text-sm font-medium text-slate-500 lg:block">Your workspace</span>
+            <span className="hidden text-sm font-medium text-slate-500 lg:block">
+              {isAdmin ? 'Admin console' : 'Your workspace'}
+            </span>
             <div className="flex items-center gap-2">
+            <ThemeToggle />
             <DropdownMenu
               triggerLabel="Open account menu"
               trigger={
@@ -102,6 +140,11 @@ export function AppLayout(): React.JSX.Element {
                   <span className="hidden max-w-40 truncate text-sm font-medium text-slate-700 md:inline">
                     {displayName}
                   </span>
+                  {isAdmin ? (
+                    <Badge variant="brand" className="hidden md:inline-flex">
+                      Admin
+                    </Badge>
+                  ) : null}
                 </>
               }
               items={[

@@ -5,11 +5,10 @@
 > output). Unfinished work stays `[ ]`. Update this file in the same pull/merge cycle as the work it
 > describes, recording the branch, commit, and verification performed.
 
-**Last verified:** 2026-12-24 (frontend completion + live full-stack verification)
-**Repository snapshot verified at:** branch `develop` at `a7db8b3` — frontend foundation merged at
-`87c6101` (PR #13), account features at `d335e8d` (PR #14), gallery features at `c27eeef` (PR #15),
-and album-sharing fixes at `a7db8b3` (PR #16); all services, worker, gateway, Nginx routing, and
-SPA client running healthy in Docker Compose.
+**Last verified:** 2026-12-27 (P11 gap closure, admin console, dark mode, contracts, CI, live verification)
+**Repository snapshot verified at:** branch `feature/p11-completion` (based on `3dc1895`) — all 17
+Docker Compose containers running healthy (16 with healthchecks healthy + `image-processing-worker`
+running); OpenAPI 3.1, AsyncAPI 3.0, and GitHub Actions CI validated.
 **Legend:** `[x]` verified complete · `[ ]` not complete / not verified.
 
 > Backend service rows below were last fully audited on 2026-12-21; on 2026-12-24 they were
@@ -1405,3 +1404,21 @@ developer's git-ignored `.env` (never committed or pushed).
   security review remains open.
 - **Git state at final verification:** `develop` at `a7db8b3`; local integration/test fixes were
   uncommitted at the time of this update.
+
+---
+
+## P11 Completion, Admin Console & UX Update (2026-12-27)
+
+Verified on branch `feature/p11-completion` (based on `3dc1895`) with all 17 containers running in
+Docker Compose (`http://localhost:8080`, Mailpit at `:8025`):
+
+- [x] **Albums by purpose & real cover previews:** Added `AlbumPurpose` enum (`EXHIBITION`, `WEDDING`, `FRIENDS`, `INDIVIDUAL`, `GROUP`, `OTHER`), migration, filtering, and real WebP thumbnail collage covers (`AlbumCardCover.tsx`) with `shareAlbumId` support.
+- [x] **Collaborator photo access fix:** Updated `album-service` internal membership endpoint to return `ownerId` and `media-service` access checks so album owners can view and download collaborator photos added to their shared albums (`media-service` unit tests: 29/29 passed).
+- [x] **QR codes for share links:** Added client-side QR code display and PNG download in `ShareResourceDialog.tsx` and `PublicSharePage.tsx` (`qrcode.react`).
+- [x] **New-photo notifications & reporting sync:** Subscribed `notification-service` to `media.processing_completed` and `album.media_added`, and wired `notification.sent` / `notification.failed` publishing to RabbitMQ `notification.events` (`notification-service` unit tests: 13/13 passed; existing sent notification backfilled).
+- [x] **Views, downloads, purpose analytics & exports:** Added `media.viewed`, `media.downloaded`, `album.viewed`, `report_export_logs` migration, Excel (`.xlsx`), CSV, and PDF print exports (`reporting-service` unit tests: 9/9 passed).
+- [x] **Two roles & dedicated Admin Console (`/admin`):** Added `USER`/`ADMIN` roles (`promote-admin.mjs` CLI), admin user/session APIs in `auth-service` (`GET /api/v1/auth/admin/users`, status/role updates, revoke sessions), system-wide analytics/export APIs in `reporting-service`, dedicated `/admin` UI (Overview, Users, System analytics tabs via sidebar), and role-based route separation.
+- [x] **UI/UX polish & Dark Mode:** Added system-wide Dark Mode with header toggle (`ThemeContext` + `ThemeToggle` + pre-paint script), sign-in password visibility eye toggle, `PageHeader` long-filename wrapping, balanced 3×3 user summary grid, and removed duplicate admin tab bar and sidebar accent bars.
+- [x] **Contracts & CI/CD:** Added and YAML-validated `docs/contracts/openapi.yaml` (updated with admin & export endpoints) and `docs/contracts/asyncapi.yaml`, `.gitattributes` LF rule for `*.sh`, and `.github/workflows/ci.yml`.
+- [x] **Local typecheck cleanup:** Installed local `node_modules` and generated Prisma client for `services/auth-service` (`tsc` 0 errors, clearing VS Code `tsconfig.json` visual error).
+- [ ] **Remaining non-code submission items:** Commit/push `feature/p11-completion` and open PR (verify GitHub Actions green), finalize 8–12 page report (UML diagram, citations, AI disclosure) + Figma/tool output links, and use synthetic data for screenshots/demo.
