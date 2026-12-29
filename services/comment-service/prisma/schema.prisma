@@ -1,0 +1,90 @@
+// Photo Gallery System — Comment Service database schema.
+//
+// Owned exclusively by `comment-service` in the `comment_db` logical database.
+// Stores comments/replies on albums and media items, target-deletion
+// idempotency tombstones (`album.deleted`, `media.deleted`), and the
+// transactional outbox. No cross-service foreign keys: `author_id` and
+// `target_id` are stored by value.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CommentTargetType {
+  ALBUM
+  MEDIA
+}
+
+enum CommentOutboxEventStatus {
+  PENDING
+  PROCESSING
+  PUBLISHED
+  FAILED
+}
+
+/// Comment or reply owned by the Comment Service. Soft deletion sets
+/// `deletedAt` and enqueues `comment.deleted` in the same transaction.
+model Comment {
+  id         String            @id @default(uuid()) @db.Uuid
+  authorId   String            @map("author_id") @db.Uuid
+  targetType CommentTargetType @map("target_type")
+  targetId   String            @map("target_id") @db.Uuid
+  parentId   String?           @map("parent_id") @db.Uuid
+  content    String            @db.VarChar(2000)
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt  DateTime?         @map("deleted_at") @db.Timestamptz(6)
+
+  parent  Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  replies Comment[] @relation("CommentReplies")
+
+  @@index([targetType, targetId, deletedAt, createdAt(sort: Desc), id], map: "idx_comments_target_active_created")
+  @@index([parentId, deletedAt, createdAt(sort: Asc), id], map: "idx_comments_parent_active_created")
+  @@index([authorId, deletedAt, createdAt(sort: Desc)], map: "idx_comments_author_active_created")
+  @@index([deletedAt], map: "idx_comments_deleted_at")
+  @@map("comments")
+}
+
+/// Transactional idempotency and target-deletion tombstone ledger for consumed
+/// `album.deleted` and `media.deleted` events.
+model ProcessedTargetEvent {
+  eventId      String             @id @map("event_id") @db.Uuid
+  eventType    String             @map("event_type") @db.VarChar(128)
+  eventVersion Int                @map("event_version")
+  targetType   CommentTargetType? @map("target_type")
+  targetId     String?            @map("target_id") @db.Uuid
+  processedAt  DateTime           @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  @@index([targetType, targetId], map: "idx_processed_target_events_target")
+  @@map("processed_target_events")
+}
+
+/// Transactional outbox for Comment domain events. Rows are written in the
+/// same transaction as the comment mutation they describe.
+model CommentOutboxEvent {
+  eventId       String                   @id @map("event_id") @db.Uuid
+  sequence      BigInt                   @unique @default(autoincrement())
+  eventType     String                   @map("event_type") @db.VarChar(128)
+  eventVersion  Int                      @default(1) @map("event_version")
+  correlationId String?                  @map("correlation_id") @db.VarChar(128)
+  occurredAt    DateTime                 @map("occurred_at") @db.Timestamptz(6)
+  payload       Json
+  status        CommentOutboxEventStatus @default(PENDING)
+  attemptCount  Int                      @default(0) @map("attempt_count")
+  nextAttemptAt DateTime                 @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedBy      String?                  @map("locked_by") @db.VarChar(128)
+  lockToken     String?                  @map("lock_token") @db.Uuid
+  lockedUntil   DateTime?                @map("locked_until") @db.Timestamptz(6)
+  lastError     String?                  @map("last_error")
+  createdAt     DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  publishedAt   DateTime?                @map("published_at") @db.Timestamptz(6)
+
+  @@index([status, nextAttemptAt, sequence], map: "idx_comment_outbox_pending")
+  @@index([status, publishedAt, sequence], map: "idx_comment_outbox_published_retention")
+  @@map("comment_outbox_events")
+}
